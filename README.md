@@ -1,0 +1,56 @@
+# Android 文件管理器
+
+简体中文的本地文件管理器，适用于 Android 12 及以上版本。使用 Kotlin、Jetpack Compose 和 Material 3 构建。
+
+**当前版本为 1.0.0-rc3**，仍在测试中。真实设备上的下载监测、跨应用分享和覆盖升级还需验证。请先用备份或测试文件试用移动、删除和恢复功能。
+
+## 常用场景
+
+- **找回刚下载的文件**　从侧栏打开「最近文件」，按来源和时间浏览。通过文件菜单的「打开文件目录」定位原件。
+- **跨目录整理**　在多个标签中浏览不同目录，复制或移动文件。支持搜索、分类、收藏和回收站。
+- **发送多处的文件**　把文件加入暂存区，再通过分享或兼容的系统文件选择器交给其他应用。暂存区保存引用，删除原件后引用可能失效。
+- **保存独立副本**　导入「工作区」会创建应用私有副本。卸载或清除应用数据前，请先用「全部导出」备份。
+
+## 权限与数据
+
+主应用未声明 `INTERNET` 权限。文件索引保存在本机。分享或交给其他应用打开后，接收应用可以按其自身规则处理文件。
+
+可授予所有文件访问权限，或通过系统文件选择器仅授权指定文件夹。跳过授权后仍可使用工作区。下载监测只覆盖可访问的位置，后台运行和通知还会受到系统权限与省电策略限制。
+
+## 从源码构建
+
+准备 JDK 21、Android SDK Platform 36 和 Build Tools 36.1.0，配置 `JAVA_HOME` 与 `ANDROID_HOME`。使用仓库自带的 Gradle Wrapper，首次构建需联网获取依赖。以下命令在仓库根目录执行。
+
+Windows PowerShell
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+```
+
+Linux 或 macOS
+
+```sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+默认调试包位于 `app/build/outputs/apk/debug/app-debug.apk`。应用包名为 `dev.filemanager.downloadprobe`。已有同名应用时，先确认签名兼容性并备份数据。调试包与正式签名包不能直接互相覆盖。
+
+在 Windows 上建议使用纯英文路径。若路径中的中文影响 JVM 测试，可用 `-PandroidBuildDir` 指定独立的 ASCII 绝对路径作为主应用输出目录。
+
+## 验证与开发
+
+在 Windows PowerShell 7.2 或更高版本运行以下命令，可以检查仓库、构建主应用和测试包、执行 Lint 与 JVM 测试。
+
+```powershell
+./scripts/Invoke-Checks.ps1 -Level Standard
+```
+
+运行设备测试前请阅读[测试指南](docs/testing/README.md)。设备脚本仅适用于专用模拟器和隔离测试包，请勿在个人手机上运行。`test-apps/share-receiver` 是用于验证跨应用分享的独立接收器。
+
+`:app:assembleRelease` 默认生成未签名 APK。仓库不包含正式签名密钥。
+
+## 许可
+
+本项目的原创代码、文档和五张引导页插画采用 [GNU GPL 第 3 版](LICENSE)（`GPL-3.0-only`）。本程序不提供任何担保，具体条款见许可证全文。
+
+第三方字体、图标和构建工具保留原有许可，详见[第三方声明](THIRD_PARTY_NOTICES.md)。

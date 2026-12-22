@@ -1,0 +1,377 @@
+package dev.filemanager.downloadprobe
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Environment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.filemanager.downloadprobe.ui.FmUiViewModel
+import dev.filemanager.downloadprobe.ui.Screen
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.util.UUID
+
+/** T-44–46 and T-49 use the isolated QA package and compare real bytes across both storage boundaries. */
+class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
+    @get:Rule val rule = createEmptyComposeRule()
+    private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as FmApplication
+    private val prefs get() = app.getSharedPreferences("settings", 0)
+    private val mark = UUID.randomUUID().toString().take(8)
+    private lateinit var previous: Map<String, *>
+    private lateinit var workspace: File
+    private lateinit var external: File
+    private lateinit var first: File
+    private lateinit var second: File
+    private val temporary = mutableListOf<File>()
+    private val keys = listOf("setup_done", "startup", "tabs", "activeIndex", "last", "row", "offset",
+        "lastRecent", "lastWorkspace", "favorites", "grid", "hidden",
+        "workspace_notice_seen", "monitoring")
+    private val File.uri get() = Uri.fromFile(this).toString()
+
+    @Before fun prepare() {
+        previous = prefs.all
+        workspace = File(requireNotNull(Uri.parse(app.repo.workspaceRoot().id).path))
+        check(workspace.isDirectory && workspace.canonicalFile.parentFile == app.filesDir.canonicalFile)
+        external = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "RC2-$mark")
+        check(external.mkdir())
+        temporary.add(external)
+        first = File(external, "A-$mark").apply { check(mkdir()) }
+        second = File(external, "B-$mark").apply { check(mkdir()) }
+        check(prefs.edit().putBoolean("setup_done", true).putInt("startup", 0)
+            .putString("tabs", listOf(first.uri, second.uri).joinToString("\n"))
+            .remove("favorites").putBoolean("grid", false)
+            .remove("hidden").putBoolean("monitoring", false)
+            .remove("workspace_notice_seen").commit())
+    }
+
+    @After fun restore() {
+        if (::previous.isInitialized) {
+            val edit = prefs.edit()
+            for (key in keys) when (val value = previous[key]) {
+                null -> edit.remove(key)
+                is Boolean -> edit.putBoolean(key, value)
+                is String -> edit.putString(key, value)
+                is Int -> edit.putInt(key, value)
+            }
+            check(edit.commit())
+        }
+        // In particular, never recursively remove workspace itself.
+        temporary.forEach { check(it.deleteRecursively()) }
+    }
+
+    private fun privateFolder(): File = File(workspace, "W-$mark").apply {
+        check(mkdir())
+        temporary.add(this)
+    }
+
+    private fun launch() = ActivityScenario.launch<MainActivity>(
+        Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    )
+
+    private fun waitFor(label: String) {
+        rule.waitUntil(20_000) { rule.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun tag(name: String) = rule.onNodeWithTag(name)
+    private fun capture(name: String, dialog: Boolean = false) {
+        if (InstrumentationRegistry.getArguments().getString("workspaceVisual") != "true") return
+        rule.waitForIdle()
+        val node = if (dialog) rule.onNode(isDialog()) else rule.onRoot()
+        val bitmap = node.captureToImage().asAndroidBitmap()
+        File(app.cacheDir, "qa-ws$name.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun click(label: String) {
+        waitFor(label)
+        rule.onNodeWithText(label).performClick()
+    }
+
+    private fun menu(label: String) {
+        rule.onNodeWithContentDescription("页面菜单").performClick()
+        rule.onNodeWithText(label).performScrollTo().performClick()
+    }
+
+    private fun model(scenario: ActivityScenario<MainActivity>, restoredTabCount: Int = 2): FmUiViewModel {
+        rule.waitUntil(20_000) { tag("workspace-import").isDisplayed() }
+        lateinit var vm: FmUiViewModel
+        scenario.onActivity { vm = ViewModelProvider(it)[FmUiViewModel::class.java] }
+        rule.waitUntil(20_000) { vm.ui.tabs.size == restoredTabCount && !vm.ui.loading }
+        check(vm.ui.screen == Screen.FOLDERS && vm.ui.parent == workspace.uri)
+        return vm
+    }
+
+    private fun openTab(folder: File, vm: FmUiViewModel) {
+        // Both ordinary tabs can start off screen on a narrow device.
+        waitFor(folder.name)
+        // Recent files can contain multiple rows with this exact parent label.
+        val tab = vm.ui.tabs.indexOfFirst { it.id == folder.uri }
+        check(tab >= 0)
+        tag("folder-tab-$tab").assertTextEquals(folder.name).performScrollTo().performClick()
+        rule.waitUntil(20_000) { vm.ui.parent == folder.uri && !vm.ui.loading }
+    }
+
+    private fun openRecent() {
+        rule.onNodeWithContentDescription("侧栏").performClick()
+        tag("drawer-recent").assertIsDisplayed().performClick()
+        rule.waitUntil(20_000) { tag("recent-tab").isDisplayed() }
+    }
+
+    private fun transferLocation(folder: File) {
+        // The transfer dialog is composited on top of the ordinary tab strip.
+        val location = hasText(folder.name) and hasAnyAncestor(hasTestTag("transfer-${folder.uri}"))
+        val tab = rule.onNode(location)
+        rule.waitUntil(20_000) { rule.onAllNodes(location).fetchSemanticsNodes().isNotEmpty() }
+        if (!tab.isDisplayed()) tab.performScrollTo()
+        tab.performClick()
+    }
+
+    private fun awaitFiles(folder: File, sources: List<File>, vm: FmUiViewModel) {
+        rule.waitUntil(30_000) {
+            vm.ui.screen == Screen.FOLDERS && vm.ui.parent == folder.uri &&
+                !vm.ui.loading && vm.ui.watchedTask == null && sources.all { File(folder, it.name).isFile }
+        }
+        for (source in sources) check(File(folder, source.name).readBytes().contentEquals(source.readBytes()))
+    }
+
+    @Test fun pinnedWorkspaceAndOptionalRecentStaySeparateAndHiddenPreferenceFollowsTabs() {
+        val folder = privateFolder()
+        val privateDoc = File(folder, "private-$mark.txt").apply { writeText(mark) }
+        val dotFolder = File(workspace, ".private-$mark").apply { check(mkdir()); temporary.add(this) }
+        val publicDoc = File(first, "public-$mark.txt").apply { writeText(mark) }
+        val dotFile = File(first, ".secret-$mark.txt").apply { writeText("hidden") }
+        launch().use { scenario ->
+            val vm = model(scenario)
+            tag("workspace-tab").assertIsDisplayed()
+            tag("recent-tab").assertDoesNotExist()
+            capture("home")
+            rule.onNodeWithText(folder.name).assertIsDisplayed()
+            rule.onNodeWithText(dotFolder.name).assertDoesNotExist()
+            menu("显示隐藏文件")
+            waitFor(dotFolder.name)
+            check(prefs.getBoolean("hidden", false))
+            openTab(first, vm)
+            rule.onNodeWithText(dotFile.name).assertIsDisplayed()
+            rule.onNodeWithContentDescription("搜索文件").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput(mark)
+            rule.waitUntil(20_000) {
+                vm.ui.screen == Screen.SEARCH && !vm.ui.loading && vm.ui.files.any { it.id == dotFile.uri }
+            }
+            waitFor(dotFile.name)
+            val hiddenSwitch = rule.onNode(isToggleable() and hasAnySibling(hasText("显示隐藏文件")))
+            hiddenSwitch.assertIsOn().performClick()
+            rule.waitUntil(20_000) {
+                !vm.ui.loading && vm.ui.files.any { it.id == publicDoc.uri } && vm.ui.files.none { it.id == dotFile.uri }
+            }
+            hiddenSwitch.assertIsOff().performClick()
+            waitFor(dotFile.name)
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitFor(publicDoc.name)
+            openRecent()
+            rule.waitUntil(30_000) {
+                vm.ui.screen == Screen.HOME && !vm.ui.loading && vm.ui.files.any { it.id == publicDoc.uri }
+            }
+            check(vm.ui.files.none { it.id == privateDoc.uri || it.id == dotFile.uri })
+            tag("workspace-tab").performScrollTo().performClick()
+            waitFor(dotFolder.name)
+        }
+        launch().use { scenario ->
+            val vm = model(scenario, restoredTabCount = 3)
+            check(vm.ui.tabs.count { it.id == "recent" } == 1)
+            waitFor(dotFolder.name)
+            openTab(first, vm)
+            waitFor(dotFile.name)
+            menu("显示隐藏文件")
+            rule.waitUntil(20_000) { !vm.ui.loading && vm.ui.files.none { it.id == dotFile.uri } }
+            tag("workspace-tab").performScrollTo().performClick()
+            waitFor(folder.name)
+            rule.onNodeWithText(dotFolder.name).assertDoesNotExist()
+        }
+    }
+
+    @Test fun directorySelectAllCopiesTwiceAcrossTabsAndCancelStopsPasting() {
+        val folder = privateFolder()
+        val files = listOf("left", "right").map { name ->
+            File(folder, "$name.txt").apply { writeText("$mark:$name") }
+        }
+        launch().use { scenario ->
+            val vm = model(scenario)
+            click(folder.name)
+            waitFor(files.first().name)
+            menu("多选")
+            tag("select-all").assertIsOff().performClick()
+            tag("select-all").assertIsOn()
+            rule.onNodeWithText("已选 2 项").assertIsDisplayed()
+            capture("selection")
+            click(files.first().name)
+            tag("select-all").assertIsOff()
+            click(files.first().name)
+            tag("select-all").assertIsOn()
+            rule.onNodeWithText("复制", useUnmergedTree = true).performClick()
+            rule.waitUntil(20_000) { tag("paste-action").isDisplayed() }
+            check(vm.ui.parent == folder.uri && vm.ui.target == null && !vm.ui.selecting)
+            tag("paste-action").assertTextEquals("粘贴 (2)")
+            capture("paste")
+            for (dest in listOf(first, second)) {
+                openTab(dest, vm)
+                tag("paste-action").assertIsEnabled().performClick()
+                awaitFiles(dest, files, vm)
+                tag("paste-action").assertIsEnabled()
+            }
+            // Repeating in the same target must still use FILE-03, never silently replace.
+            tag("paste-action").performClick()
+            click("对剩余同类冲突执行相同操作")
+            click("保留两者")
+            rule.waitUntil(30_000) {
+                vm.ui.screen == Screen.FOLDERS && vm.ui.watchedTask == null && !vm.ui.loading &&
+                    second.listFiles()?.size == 4
+            }
+            for (source in files) {
+                check(File(second, source.nameWithoutExtension + " (1).txt").readText() == source.readText())
+                check(source.readText() == "$mark:" + source.nameWithoutExtension)
+            }
+            openRecent()
+            tag("paste-action").assertIsNotEnabled()
+            menu("取消复制")
+            tag("paste-action").assertDoesNotExist()
+            openTab(first, vm)
+            tag("paste-action").assertDoesNotExist()
+        }
+    }
+
+    @Test fun newCopyReplacesOldSelectionAndFirstPasteRequiresConsent() {
+        val old = File(first, "old-$mark.txt").apply { writeText("first") }
+        val fresh = File(second, "new-$mark.txt").apply { writeText("second") }
+        val copied = File(workspace, fresh.name)
+        val unexpected = File(workspace, old.name)
+        check(!copied.exists() && !unexpected.exists())
+        temporary.addAll(listOf(copied, unexpected))
+        launch().use { scenario ->
+            val vm = model(scenario)
+            if (workspace.list()?.isEmpty() == true) {
+                waitFor("工作区为空")
+                rule.onNodeWithText("导入文件").assertIsDisplayed()
+                capture("empty")
+            }
+            for (source in listOf(old, fresh)) {
+                openTab(requireNotNull(source.parentFile), vm)
+                rule.onNodeWithContentDescription("${source.name}的操作").performClick()
+                rule.onNodeWithText("复制").performScrollTo().performClick()
+                rule.waitUntil(20_000) { vm.ui.copied.singleOrNull()?.id == source.uri }
+                tag("paste-action").assertIsDisplayed()
+            }
+            // 07.26–27. The clipboard is independent of its source tab.
+            rule.onNodeWithContentDescription("关闭${second.name}").performScrollTo().performClick()
+            rule.waitUntil(20_000) { vm.ui.tabs.none { it.id == second.uri } }
+            check(vm.ui.copied.single().id == fresh.uri)
+            tag("workspace-tab").performScrollTo().performClick()
+            rule.waitUntil(20_000) { vm.ui.parent == workspace.uri && !vm.ui.loading }
+            tag("paste-action").performClick()
+            waitFor("继续粘贴")
+            click("取消")
+            check(!copied.exists() && !unexpected.exists() && !prefs.getBoolean("workspace_notice_seen", false))
+            tag("paste-action").performClick()
+            click("继续粘贴")
+            awaitFiles(workspace, listOf(fresh), vm)
+            check(!unexpected.exists() && old.readText() == "first" && fresh.readText() == "second")
+        }
+    }
+
+    @Test fun favoriteUsesHandleForReorderAndOnlyRightButtonForMenu() {
+        prefs.edit().remove("tabs").putString("favorites", first.uri + "\n" + second.uri).commit()
+        launch().use { scenario ->
+            val vm = model(scenario, restoredTabCount = 0)
+            rule.onNodeWithContentDescription("侧栏").performClick()
+            click("文件分类")
+            // Use the handle's own hit box, distinct from both the label and menu.
+            val grip = rule.onNodeWithTag("favorite-drag-0", useUnmergedTree = true)
+            rule.onNodeWithTag("favorite-drag-1", useUnmergedTree = true).performScrollTo()
+            grip.assertIsDisplayed().performTouchInput {
+                down(center)
+                advanceEventTime(650)
+                moveBy(Offset(0f, height * 0.35f))
+                moveBy(Offset(0f, height * 0.95f))
+                up()
+            }
+            rule.waitUntil(10_000) { vm.ui.favorites == listOf(second.uri, first.uri) }
+            check(prefs.getString("favorites", null) == second.uri + "\n" + first.uri)
+            rule.onAllNodesWithContentDescription("收藏操作")[0].performClick()
+            click("设置别名")
+            click("取消")
+            rule.onNodeWithText(second.name).performTouchInput { longClick() }
+            rule.onNodeWithText("设置别名").assertDoesNotExist()
+        }
+    }
+
+    @Test fun importAndWholeWorkspaceBackupPreserveOriginalsHiddenChildrenAndEmptyFolders() {
+        // The operation always exports the entire private tree. Never run it against
+        // fixtures belonging to a different run, even with the isolated QA package.
+        check(workspace.list()?.isEmpty() == true) { "Whole workspace export needs a fresh QA installation" }
+        val docs = listOf("one", "two").map { name ->
+            File(first, "$name-$mark.txt").apply { writeText("source $mark $name") }
+        }
+        docs.forEach { temporary.add(File(workspace, it.name)) }
+        val nested = privateFolder()
+        val hidden = File(nested, ".private").apply { check(mkdir()) }
+        File(hidden, ".child").writeText("secret-$mark")
+        check(File(nested, "empty").mkdir())
+        // RC3 uses favorites and storage devices for both transfer pickers.
+        check(prefs.edit().putString("favorites", first.uri + "\n" + second.uri).commit())
+        launch().use { scenario ->
+            val vm = model(scenario)
+            tag("workspace-import").performClick()
+            waitFor("导入到工作区")
+            capture("warning", dialog = true)
+            rule.onNodeWithText("卸载", substring = true).assertExists()
+            click("取消")
+            tag("workspace-import").performClick()
+            click("选择文件")
+            transferLocation(first)
+            docs.forEach { click(it.name) }
+            rule.onNodeWithText("导入 (2)").assertIsDisplayed()
+            capture("import", dialog = true)
+            tag("import-confirm").assertIsEnabled().performClick()
+            awaitFiles(workspace, docs, vm)
+            check(prefs.getBoolean("workspace_notice_seen", false))
+            File(workspace, docs.first().name).writeText("edited-$mark")
+            check(docs.first().readText() == "source $mark one")
+            check(docs.last().readText() == "source $mark two")
+            check(!prefs.getBoolean("hidden", false))
+            menu("全部导出")
+            waitFor("导出整个工作区？")
+            capture("export", dialog = true)
+            rule.onNodeWithText("3 个文件夹，3 个文件", substring = true).assertExists()
+            rule.onNodeWithText("包含隐藏文件", substring = true).assertExists()
+            click("选择位置")
+            waitFor("选择备份位置")
+            rule.onNodeWithText("导出到此处").assertIsNotEnabled()
+            transferLocation(second)
+            rule.waitUntil(20_000) {
+                rule.onAllNodes(hasText("导出到此处") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            click("导出到此处")
+            waitFor("工作区已导出")
+            capture("result", dialog = true)
+            val backup = requireNotNull(second.listFiles()).single()
+            check(backup.isDirectory && backup.name.startsWith("工作区备份_"))
+            click("查看文件夹")
+            rule.waitUntil(20_000) { vm.ui.parent == backup.uri && !vm.ui.loading }
+            rule.onNodeWithText(docs.first().name).assertIsDisplayed()
+            check(File(backup, docs.first().name).readText() == "edited-$mark")
+            check(File(backup, docs.last().name).readText() == docs.last().readText())
+            check(File(backup, nested.name + "/.private/.child").readText() == "secret-$mark")
+            check(File(backup, nested.name + "/empty").isDirectory)
+            check(File(hidden, ".child").readText() == "secret-$mark")
+        }
+    }
+}

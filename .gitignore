@@ -1,0 +1,39 @@
+# Build output and local development tools
+.gradle/
+.kotlin/
+.idea/
+build/
+.externalNativeBuild/
+.cxx/
+captures/
+local.properties
+*.iml
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
+
+# Credentials, local signing configuration and packages
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+key.properties
+keystore.properties
+signing.properties
+secrets.properties
+google-services.json
+*.apk
+*.aab
+*.apks
+*.idsig
+
+# Keep only the public changelog
+/logs/*
+!/logs/changes.md
+/docs/evidence/
+/docs/progress/

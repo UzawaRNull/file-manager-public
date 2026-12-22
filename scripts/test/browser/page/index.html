@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF file selection test</title>
+<style>
+  body { max-width: 34rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
+  input, output { display: block; margin-top: 0.75rem; }
+  output { overflow-wrap: anywhere; }
+</style>
+<h1>PDF file selection test</h1>
+<label for="pdf">Test PDF</label>
+<input id="pdf" type="file" accept="application/pdf">
+<output id="result" for="pdf" aria-live="polite">Waiting for a file.</output>
+<script>
+  const input = document.querySelector("#pdf");
+  const result = document.querySelector("#result");
+  const expected = "f0813da982a655f8c7e2f4eb562cacc53920ccdc5f0d7cd6f89177ca3245dd30";
+  input.multiple = new URLSearchParams(location.search).has("multiple");
+
+  input.addEventListener("change", async () => {
+    const files = [...input.files];
+    if (!files.length) {
+      result.textContent = "Waiting for a file.";
+      return;
+    }
+
+    try {
+      const details = await Promise.all(files.map(async file => {
+        const bytes = await file.arrayBuffer();
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        return { name: file.name, count: bytes.byteLength, hash };
+      }));
+      const match = details.every(file => file.count === 1666 && file.hash === expected);
+      const prefix = (match ? "PASS" : "FAIL") + " | ";
+      const summaries = details.map(file => file.name + " | " + file.count + " bytes | " + file.hash);
+      result.textContent = prefix + (input.multiple ? details.length + " files | " : "") + summaries.join(" | ");
+    } catch (error) {
+      result.textContent = "FAIL | Could not read selected bytes: " + error.message;
+    }
+  });
+</script>

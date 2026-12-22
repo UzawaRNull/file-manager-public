@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Figma I16:12514;3:356, Material Symbols Rounded. Center the exported ink bounds. -->
+    <group android:translateX="3.5000" android:translateY="2.0000">
+        <path android:fillColor="#FF000000" android:pathData="M6 16C5.45 16 4.975 15.8083 4.575 15.425C4.19167 15.025 4 14.55 4 14V2C4 1.45 4.19167 0.983332 4.575 0.599999C4.975 0.199999 5.45 -4.76837e-07 6 -4.76837e-07H15C15.55 -4.76837e-07 16.0167 0.199999 16.4 0.599999C16.8 0.983332 17 1.45 17 2V14C17 14.55 16.8 15.025 16.4 15.425C16.0167 15.8083 15.55 16 15 16H6ZM6 14H15V2H6V14ZM2 20C1.45 20 0.975 19.8083 0.575 19.425C0.191667 19.025 0 18.55 0 18V5C0 4.71667 0.0916667 4.48333 0.275 4.3C0.475 4.1 0.716667 4 1 4C1.28333 4 1.51667 4.1 1.7 4.3C1.9 4.48333 2 4.71667 2 5V18H12C12.2833 18 12.5167 18.1 12.7 18.3C12.9 18.4833 13 18.7167 13 19C13 19.2833 12.9 19.525 12.7 19.725C12.5167 19.9083 12.2833 20 12 20H2ZM6 14V2V14Z" />
+    </group>
+</vector>

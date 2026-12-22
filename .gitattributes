@@ -1,0 +1,8 @@
+# Keep the generated shell launcher compatible with POSIX shells.
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+gradle/wrapper/gradle-wrapper.jar binary
+# Cross-reference offsets and archive checksums depend on exact bytes.
+app/src/androidTest/assets/*.pdf binary
+app/src/androidTest/assets/*.7z binary
+app/src/androidTest/assets/*.rar binary
