@@ -86,7 +86,11 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         notice="已取消复制"
     }
 
+    val canPaste get() = copied.isNotEmpty() && screen==Screen.FOLDERS &&
+        crumbs.lastOrNull()?.let { it.id==parent && it.canWrite }==true
+
     fun requestImport(paste:Boolean=false) {
+        if(paste && !canPaste)return
         val destination=parent ?: return
         val sources=if(paste)copied.toList() else emptyList()
         val prompt=ImportPrompt(destination,sources)
@@ -95,9 +99,20 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         else continueImport(prompt)
     }
 
+    var importedLocation by mutableStateOf<String?>(null)
+    var menuImportTask:String?=null
+        private set
+
+    fun requestWorkspaceImport(batch:WorkspaceImport) {
+        val prompt=ImportPrompt(batch.root.id,batch.files,batch)
+        if(prefs.getBoolean("workspace_notice_seen",false))continueImport(prompt)
+        else importPrompt=prompt
+    }
+
     fun continueImport(prompt:ImportPrompt) {
         importPrompt=null
-        if(prompt.files.isEmpty()) importTo=prompt.destination
+        if(prompt.batch!=null) transfer=TransferPicker(batch=prompt.batch)
+        else if(prompt.files.isEmpty()) importTo=prompt.destination
         else submit(TaskKind.COPY,prompt.files.map { it.id },prompt.destination)
     }
 
@@ -710,13 +725,20 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         }
     }
     private var submitting=false
-    fun submit(kind: TaskKind, sources: List<String>, destination: String?=null, names: Map<String,String> = emptyMap(), navigate: Boolean = true) {
+    fun submit(kind: TaskKind, sources: List<String>, destination: String?=null, names: Map<String,String> = emptyMap(), navigate: Boolean = true, workspaceImport:WorkspaceImport?=null) {
         if(sources.isEmpty()) { notice="请先选择文件"; return }
         if(submitting)return
         submitting=true
         scope.launch {
             try {
-                val taskId=withContext(Dispatchers.IO){app.operations.submit(kind,sources,destination,names,interactive=true)}
+                val taskId=withContext(Dispatchers.IO){
+                    if(workspaceImport!=null){
+                        require(kind==TaskKind.COPY && sources==workspaceImport.files.map{it.id})
+                        workspaceImport.verify(app,requireNotNull(destination))
+                    }
+                    app.operations.submit(kind,sources,destination,names,interactive=true)
+                }
+                menuImportTask=taskId.takeIf{workspaceImport!=null}
                 leaveSelection()
                 if(navigate && screen!=Screen.TASKS)go(Screen.TASKS)
                 watchedTask=taskId

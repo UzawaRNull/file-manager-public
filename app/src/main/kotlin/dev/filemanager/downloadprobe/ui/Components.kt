@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -69,6 +71,7 @@ internal object Glyph {
     const val Folder="\uE2C7"; const val Search="\uE8B6"; const val More="\uE5D4"; const val Back="\uE5C4"
     const val Close="\uE5CD"; const val Add="\uE145"; const val Grid="\uE8F0"; const val List="\uE896"
     const val Sort="\uE164"; const val Recent="\uE8B5"; const val Zip="\uEB81"; const val Image="\uE3F4"
+    const val Import="\uE168"
     const val Copy="\uE14D"; const val Move="\uE675"; const val Edit="\uE3C9"; const val Info="\uE88E"
     const val Open="\uE89E"; const val Trash="\uE872"; const val Share="\uE80D"; const val Queue="\uE156"
     const val Chevron="\uE5CC"; const val Phone="\uE32C"; const val Download="\uE2C4"; const val Check="\uE86C"
@@ -100,7 +103,36 @@ internal object Glyph {
         onSurface=Palette.Ink,onBackground=Palette.Ink,outline=Palette.Muted,outlineVariant=Palette.Line,
         error=Palette.Red,errorContainer=Palette.Alert),typography=type,content=content)
 }
+// These Figma text-layer exports include the solid canvas behind the glyph.
+// Ordinary source-in tint would paint a rectangle. Map the two red levels
+// (ink and canvas) to coverage so antialiased edges follow the theme too.
+@Composable internal fun OutlineGlyph(resource:Int,modifier:Modifier,color:Color,label:String?=null) {
+    val filter=remember(resource,color){
+        val (ink,canvas)=when(resource){
+            R.drawable.fm_filter -> 0f to 222f
+            R.drawable.fm_type -> 36f to 255f
+            R.drawable.fm_import -> 24f to 219f
+            else -> error("Missing Figma glyph colors")
+        }
+        val gain=255f*color.alpha/(canvas-ink)
+        ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            0f,0f,0f,0f,255f*color.red,
+            0f,0f,0f,0f,255f*color.green,
+            0f,0f,0f,0f,255f*color.blue,
+            -gain,0f,0f,0f,gain*canvas
+        )))
+    }
+    Image(painterResource(resource),label,modifier,colorFilter=filter)
+}
+
 @Composable internal fun Symbol(code:String, modifier:Modifier=Modifier, color:Color=Palette.Blue, size:Int=22, label:String?=null) {
+    // Figma exports the outlined import glyph tightly cropped, without the font cell.
+    if(code==Glyph.Import){
+        Box(modifier.size(size.dp),contentAlignment=Alignment.Center){
+            OutlineGlyph(R.drawable.fm_import,Modifier.size(16.dp),color,label)
+        }
+        return
+    }
     val vector=when(code){
         "\uE838" -> R.drawable.fm_star
         "\uE5CE" -> R.drawable.fm_expand_less

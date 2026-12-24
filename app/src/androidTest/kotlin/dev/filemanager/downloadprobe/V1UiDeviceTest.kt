@@ -119,6 +119,9 @@ class V1UiDeviceTest : IsolatedDeviceTest() {
             compose.onNodeWithText("当前文件夹").performClick()
             compose.waitUntil(20000) { compose.onAllNodesWithText(firstName).fetchSemanticsNodes().size==1 }
 
+            compose.onNode(hasSetTextAction()).performTextReplacement("$marker-absent")
+            waitForFile("没有匹配的文件或文件夹")
+            compose.onNodeWithText("换个关键词或移除部分筛选条件").assertDoesNotExist()
             compose.onNode(hasSetTextAction()).performTextReplacement("$marker-filter")
             // Submit through the IME so its viewport no longer hides lazy results.
             compose.onNode(hasSetTextAction()).performImeAction()
@@ -174,10 +177,19 @@ class V1UiDeviceTest : IsolatedDeviceTest() {
     }
 
     private fun applyFilter(vararg choices:String) {
-        compose.onNodeWithText("类型",useUnmergedTree=true).performClick()
-        compose.onNodeWithText("重置").performClick()
-        choices.forEach { compose.onNode(hasText(it) and hasAnyAncestor(hasTestTag("filters"))).performScrollTo().performClick() }
-        compose.onNodeWithText("应用筛选").performClick()
+        compose.onNodeWithText("类型").assertDoesNotExist()
+        choices.forEachIndexed { index, choice ->
+            compose.onNodeWithContentDescription("筛选").performClick()
+            val dimension = when {
+                "MB" in choice -> "大小"
+                "天" in choice -> "时间"
+                else -> "类型"
+            }
+            compose.onNodeWithText(dimension).performClick()
+            if (index == 0) compose.onNodeWithText("重置").performClick()
+            compose.onNode(hasText(choice) and hasAnyAncestor(hasTestTag("filters"))).performScrollTo().performClick()
+            compose.onNodeWithText("应用筛选").performClick()
+        }
     }
     private fun expectFiles(candidates:Set<String>,expected:Set<String>) {
         compose.waitUntil(20000) {

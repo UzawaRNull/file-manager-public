@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -151,7 +152,12 @@ import kotlinx.coroutines.launch
                     task.kind==TaskKind.COPY -> {
                         // Paste stays on the current tab, including the private pinned tab.
                         if(ui.parent==task.destination)ui.highlight=output
-                        ui.notice=if(app.repo.isWorkspace(task.destination))"已导入 ${task.completed} 项" else "已粘贴 ${task.completed} 项"
+                        if(task.id==ui.menuImportTask && task.destination!=null){
+                            val root=app.repo.workspaceId.toUri().path.orEmpty()
+                            val relative=task.destination.toUri().path.orEmpty().removePrefix(root).trim('/')
+                            ui.importedLocation=if(relative.isEmpty())"工作区" else "工作区 / "+relative.replace("/"," / ")
+                            ui.notice=null
+                        } else ui.notice=if(app.repo.isWorkspace(task.destination))"已导入 ${task.completed} 项" else "已粘贴 ${task.completed} 项"
                     }
                     output!=null && task.kind in listOf(TaskKind.MOVE,TaskKind.ZIP,TaskKind.UNZIP) -> ui.locate(output)
                 }
@@ -227,11 +233,22 @@ import kotlinx.coroutines.launch
                     if(detail.isNotEmpty())Text(detail,color=Palette.Muted,fontSize=12.sp) }},
                 leadingIcon={Symbol(code,size=20,color=ink)},enabled=enabled,onClick=execute)
         }
+        @Composable fun importCommand(){
+            ImportAction(ui,list){enabled,start->
+                command(Glyph.Import,"导入到工作区",enabled=enabled){action(start)}
+            }
+        }
+        if(single==null)importCommand()
         if(single!=null){
             command(Glyph.View,"打开"){action{ui.leaveSelection();open(single)}}
             if(!single.isDirectory){
-                command(Glyph.Folder,"打开文件目录"){action{ui.locate(single.id)}}
+                // A scoped search retains its parent but still needs the location command.
+                if(ui.screen in listOf(Screen.HOME,Screen.CATEGORY,Screen.SEARCH,Screen.QUEUE)){
+                    command(Glyph.Folder,"打开文件目录"){action{ui.locate(single.id)}}
+                }
+                if(!queue)importCommand()
                 command(Glyph.Share,"分享"){action{ui.share(context,list)}}
+                if(queue)importCommand()
                 if(!queue){
                     command(Glyph.Edit,"编辑",enabled=single.canWrite){action{ui.leaveSelection();ui.editing=single}}
                     command(Glyph.Queue,"暂存"){action{ui.enqueue(list)}}
@@ -337,8 +354,7 @@ import kotlinx.coroutines.launch
                                 if(ui.screen !in listOf(Screen.HOME,Screen.CATEGORY))Checkbox(ui.files.isNotEmpty()&&selection.size==ui.files.size,{ui.selected=if(it)ui.files.map{it.id}.toSet() else emptySet()},modifier=Modifier.testTag("select-all"),enabled=!ui.loading)
                             } else if(normal){
                                 if(!picker && ui.copied.isNotEmpty()){
-                                    val writable=ui.screen==Screen.FOLDERS && ui.crumbs.lastOrNull()?.let{it.id==ui.parent && it.canWrite}==true
-                                    TextButton({ui.requestImport(paste=true)},enabled=writable,modifier=Modifier.testTag("paste-action")){
+                                    TextButton({ui.requestImport(paste=true)},enabled=ui.canPaste,modifier=Modifier.testTag("paste-action")){
                                         Text("粘贴 (${ui.copied.size})",maxLines=1)
                                     }
                                 } else if(ui.inWorkspace){
@@ -367,7 +383,10 @@ import kotlinx.coroutines.launch
                             ui.enqueue(ui.selected.mapNotNull(byId::get))
                         }
                         button(Glyph.Share,"分享",selection.any{!it.isDirectory}){ui.share(context,selection)}
-                        if(queue)button(Glyph.Close,"移除"){ui.runIo{selection.forEach{app.catalog.removeQueue(it.id)}};ui.leaveSelection()}
+                        if(queue){
+                            ImportAction(ui,selection){enabled,start->button(Glyph.Import,"导入到工作区",enabled,start)}
+                            button(Glyph.Close,"移除"){ui.runIo{selection.forEach{app.catalog.removeQueue(it.id)}};ui.leaveSelection()}
+                        }
                         else {
                             button(Glyph.Copy,"复制"){ui.copy(selection)}
                             button(Glyph.Move,"移动",selection.isNotEmpty()&&selection.all{it.canWrite}){ui.actionFiles=selection;ui.beginTarget(TaskKind.MOVE)}
@@ -413,14 +432,18 @@ import kotlinx.coroutines.launch
                 NameSheet(ui,mode,ui.actionFiles.firstOrNull()){sheet=null}
             }
         }
+        else if(sheet=="filters")FilterPanel(ui,{sheet=null}){sheet=it}
         else if(sheet!=null)ModalBottomSheet(onDismissRequest={sheet=null},containerColor=Palette.Canvas,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)){
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 fun action(run:()->Unit){sheet=null;run()}
                 when(sheet){
                     "sort"->SortSheet(ui){sheet=null}
-                    "filters"->Column(Modifier.testTag("filters")){FilterSheet(ui){sheet=null}}
+                    "类型","大小","时间"->Column(Modifier.testTag("filters")){FilterSheet(ui,requireNotNull(sheet)){sheet=null}}
                     "file"->{
-                        Text(ui.actionFiles.singleOrNull()?.name?:"已选 ${ui.actionFiles.size} 项",fontWeight=FontWeight.Medium)
+                        val title=ui.actionFiles.singleOrNull()?.name ?: if(ui.actionFiles.any{
+                            !it.isDirectory && !app.repo.isWorkspace(it.id)
+                        })"更多操作" else "已选 ${ui.actionFiles.size} 项"
+                        Text(title,fontWeight=FontWeight.Medium)
                         FileCommands(ui.actionFiles){sheet=null}
                     }
                 }

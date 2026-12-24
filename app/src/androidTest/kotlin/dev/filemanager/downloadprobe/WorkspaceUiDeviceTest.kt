@@ -13,6 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.filemanager.downloadprobe.ui.FmUiViewModel
 import dev.filemanager.downloadprobe.ui.Screen
+import dev.filemanager.downloadprobe.ui.WorkspaceImport
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -87,6 +88,15 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
         rule.waitForIdle()
         val node = if (dialog) rule.onNode(isDialog()) else rule.onRoot()
         val bitmap = node.captureToImage().asAndroidBitmap()
+        File(app.cacheDir, "qa-ws$name.png").outputStream().use {
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    private fun captureWindow(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("workspaceVisual") != "true") return
+        rule.waitForIdle()
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
         File(app.cacheDir, "qa-ws$name.png").outputStream().use {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
@@ -199,6 +209,227 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
         }
     }
 
+    private fun startMenuImport() {
+        val action = rule.onNodeWithText("导入到工作区")
+        rule.waitUntil(15_000) { action.isDisplayed() && rule.onAllNodes(
+            hasText("导入到工作区") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        action.performClick()
+    }
+
+    private fun confirmImport() {
+        val button = rule.onNodeWithText("导入到此处")
+        rule.waitUntil(15_000) { rule.onAllNodes(hasText("导入到此处") and isEnabled())
+            .fetchSemanticsNodes().isNotEmpty() }
+        button.performClick()
+    }
+
+    @Test fun menuImportConfinedToWorkspaceWithConsentConflictAndIndependentBytes() {
+        val source = File(first, "source-$mark.txt").apply { writeText(mark) }
+        val folder = privateFolder()
+        val deep = File(folder, "deep-$mark").apply { check(mkdir()) }
+        val existing = File(deep, source.name).apply { writeText("original") }
+        val copy = File(deep, "source-$mark (1).txt")
+        val readOnly = requireNotNull(app.repo.stat(source.uri)).copy(canWrite = false)
+        val batch = WorkspaceImport.prepare(app, listOf(readOnly), false)
+        batch.verify(app, deep.uri)
+        check(runCatching { batch.verify(app, second.uri) }.isFailure)
+        launch().use { scenario ->
+            val vm = model(scenario)
+            openTab(first, vm)
+            val more = rule.onNodeWithContentDescription("${source.name}的操作")
+            more.performClick()
+            waitFor("导入到工作区")
+            captureWindow("file-menu")
+            startMenuImport()
+            waitFor("选择位置")
+            capture("location-warning", true)
+            click("取消")
+            check(!prefs.getBoolean("workspace_notice_seen", false))
+            more.performClick()
+            startMenuImport()
+            click("选择位置")
+            waitFor("选择导入位置")
+            rule.onNodeWithText("存储设备").assertDoesNotExist()
+            capture("location-root", true)
+            transferLocation(folder)
+            transferLocation(deep)
+            capture("location-deep", true)
+            tag("transfer-${existing.uri}").assertDoesNotExist()
+            confirmImport()
+            waitFor("目标位置有同名项目")
+            rule.onNodeWithText("替换").performScrollTo().performClick()
+            waitFor("替换目标文件？")
+            click("取消")
+            click("保留两者")
+            waitFor("导入完成")
+            capture("location-result", true)
+            click("完成")
+            check(existing.readText() == "original" && copy.readText() == mark)
+            copy.writeText("independent")
+            check(source.readText() == mark && vm.ui.copied.isEmpty())
+            tag("workspace-tab").performScrollTo().performClick()
+            click(folder.name)
+            click(deep.name)
+            waitFor(copy.name)
+            rule.onNodeWithContentDescription("${copy.name}的操作").performClick()
+            rule.onNodeWithText("导入到工作区").assertDoesNotExist()
+            rule.onNodeWithText("打开文件目录").assertDoesNotExist()
+        }
+    }
+
+    @Test fun mixedImportDisabledAndValidSelectionImportsToRoot() {
+        val folder = File(first, "folder-$mark").apply { check(mkdir()) }
+        val sources = listOf("one", "two").map { name ->
+            File(first, "$name-$mark.txt").apply { writeText(name) }
+        }
+        val copies = sources.map { File(workspace, it.name).also { f -> check(!f.exists()); temporary.add(f) } }
+        launch().use { scenario ->
+            val vm = model(scenario)
+            openTab(first, vm)
+            rule.onNodeWithContentDescription("${folder.name}的操作").performClick()
+            rule.onNodeWithText("导入到工作区").assertDoesNotExist()
+            androidx.test.espresso.Espresso.pressBack()
+            menu("多选")
+            tag("select-all").performClick()
+            click("更多")
+            rule.onNodeWithText("导入到工作区").assertIsNotEnabled()
+            androidx.test.espresso.Espresso.pressBack()
+            click(folder.name)
+            scenario.onActivity { vm.ui.theme = 2 }
+            click("更多")
+            waitFor("更多操作")
+            captureWindow("more-dark")
+            startMenuImport()
+            click("选择位置")
+            waitFor("选择导入位置")
+            click("取消")
+            check(vm.ui.selected.size == 2 && copies.none { it.exists() })
+            click("更多")
+            startMenuImport()
+            confirmImport()
+            waitFor("导入完成")
+            click("完成")
+            sources.zip(copies).forEach { (source, copy) -> check(source.readText() == copy.readText()) }
+        }
+    }
+
+    @Test fun stagedImportRetainsReferencesAndRejectsExpiredSelection() {
+        val sources = listOf("left", "right").map { File(first, "$it-$mark.txt").apply { writeText(it) } }
+        val folder = privateFolder()
+        val ids = sources.map { it.uri }
+        app.catalog.enqueue(ids)
+        try {
+            launch().use { scenario ->
+                val vm = model(scenario)
+                scenario.onActivity { vm.ui.go(Screen.QUEUE) }
+                waitFor(sources.first().name)
+                rule.onNodeWithText(sources.first().name).performTouchInput { longClick() }
+                click(sources.last().name)
+                rule.onNodeWithText("分享").assertIsEnabled()
+                rule.onNodeWithText("移除").assertIsEnabled()
+                capture("staged-selection")
+                startMenuImport()
+                click("选择位置")
+                transferLocation(folder)
+                confirmImport()
+                waitFor("导入完成")
+                click("完成")
+                check(app.catalog.queue().filter { it.available }.map { it.id }.containsAll(ids))
+                sources.forEach { check(File(folder, it.name).readText() == it.readText()) }
+                waitFor(sources.first().name)
+                rule.onNodeWithContentDescription("${sources.first().name}的操作").performClick()
+                rule.onNodeWithText("打开文件目录").assertExists()
+                startMenuImport()
+                waitFor("选择导入位置")
+                app.catalog.removeQueue(ids.first())
+                confirmImport()
+                waitFor("文件已失效或无法导入")
+                check(!File(workspace, sources.first().name).exists() && vm.ui.watchedTask == null)
+            }
+        } finally {
+            ids.forEach { app.catalog.removeQueue(it) }
+        }
+    }
+
+    @Test fun scopedSearchCanLocateButTheReusedDirectoryCannotLocateAgain() {
+        val sample = File(first, "locate-$mark.txt").apply { writeText(mark) }
+        launch().use { scenario ->
+            val vm = model(scenario)
+            openTab(first, vm)
+            rule.onNodeWithContentDescription("搜索文件").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput(mark)
+            rule.onNode(hasSetTextAction()).performImeAction()
+            waitFor(sample.name)
+            rule.onNodeWithContentDescription("筛选").performClick()
+            click("类型")
+            rule.onNode(hasText("文档") and hasAnyAncestor(hasTestTag("filters"))).performClick()
+            click("应用筛选")
+            waitFor(sample.name)
+            val more = rule.onNodeWithContentDescription("${sample.name}的操作")
+            more.performClick()
+            click("打开文件目录")
+            rule.waitUntil(20_000) { vm.ui.screen == Screen.FOLDERS && !vm.ui.loading }
+            check(vm.ui.parent == first.uri && vm.ui.tabs.size == 2)
+            more.performClick()
+            rule.onNodeWithText("打开文件目录").assertDoesNotExist()
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("详情").fetchSemanticsNodes().isEmpty() }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            rule.waitUntil(20_000) { vm.ui.screen == Screen.SEARCH && !vm.ui.loading }
+            waitFor(sample.name)
+            check(vm.ui.query == mark && vm.ui.localSearch && vm.ui.formats == setOf("文档"))
+            more.performClick()
+            rule.onNodeWithText("打开文件目录").assertExists()
+        }
+    }
+
+    @Test fun funnelShowsActiveRangesAndClearsOnlyTheChosenDimension() {
+        val sample = File(first, "sample-$mark.txt").apply { writeText(mark) }
+        launch().use { scenario ->
+            val vm = model(scenario)
+            openTab(first, vm)
+            rule.onNodeWithContentDescription("搜索文件").performClick()
+            val funnel = rule.onNodeWithContentDescription("筛选")
+            fun filterState(value: String) = SemanticsMatcher.expectValue(
+                androidx.compose.ui.semantics.SemanticsProperties.StateDescription, value)
+            funnel.assert(filterState("未筛选"))
+            capture("search")
+            funnel.performClick()
+            rule.onAllNodesWithText("不限").assertCountEquals(3)
+            capture("filters", true)
+            click("大小")
+            click("自定义")
+            rule.onNodeWithText("最小").performTextInput("2")
+            rule.onNodeWithText("最大").performTextInput("1")
+            rule.onNodeWithText("应用筛选").assertIsNotEnabled()
+            rule.onNodeWithText("最小").performTextReplacement("0")
+            click("应用筛选")
+            waitFor(sample.name)
+            funnel.assert(filterState("已筛选")).performClick()
+            click("时间")
+            rule.onNodeWithText("过去 7 天").performScrollTo().performClick()
+            click("应用筛选")
+            waitFor(sample.name)
+            scenario.onActivity { vm.ui.theme = 2 }
+            capture("filtered-dark")
+            funnel.performClick()
+            waitFor("近 7 天")
+            capture("filters-dark", true)
+            click("大小")
+            rule.onNodeWithText("最大").assertTextContains("1")
+            click("不限")
+            click("应用筛选")
+            waitFor(sample.name)
+            check(vm.ui.minBytes == null && vm.ui.maxBytes == null && vm.ui.from != null)
+            funnel.performClick()
+            click("时间")
+            click("重置")
+            click("应用筛选")
+            funnel.assert(filterState("未筛选"))
+            check(vm.ui.searchEmpty)
+        }
+    }
+
     @Test fun directorySelectAllCopiesTwiceAcrossTabsAndCancelStopsPasting() {
         val folder = privateFolder()
         val files = listOf("left", "right").map { name ->
@@ -208,7 +439,9 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             val vm = model(scenario)
             click(folder.name)
             waitFor(files.first().name)
-            menu("多选")
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("粘贴").performScrollTo().assertIsNotEnabled()
+            rule.onNodeWithText("多选").performScrollTo().performClick()
             tag("select-all").assertIsOff().performClick()
             tag("select-all").assertIsOn()
             rule.onNodeWithText("已选 2 项").assertIsDisplayed()
@@ -222,9 +455,18 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             check(vm.ui.parent == folder.uri && vm.ui.target == null && !vm.ui.selecting)
             tag("paste-action").assertTextEquals("粘贴 (2)")
             capture("paste")
+            // Simulate a directory capability reported by a read-only provider.
+            val crumbs = vm.ui.crumbs
+            scenario.onActivity { vm.ui.crumbs = crumbs.dropLast(1) + crumbs.last().copy(canWrite = false) }
+            tag("paste-action").assertIsNotEnabled()
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("粘贴").performScrollTo().assertIsNotEnabled()
+            captureWindow("paste-disabled")
+            androidx.test.espresso.Espresso.pressBack()
+            scenario.onActivity { vm.ui.crumbs = crumbs }
             for (dest in listOf(first, second)) {
                 openTab(dest, vm)
-                tag("paste-action").assertIsEnabled().performClick()
+                if (dest == first) menu("粘贴") else tag("paste-action").assertIsEnabled().performClick()
                 awaitFiles(dest, files, vm)
                 tag("paste-action").assertIsEnabled()
             }

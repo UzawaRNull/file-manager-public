@@ -21,10 +21,67 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.filemanager.downloadprobe.*
+import dev.filemanager.downloadprobe.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable internal fun FilterSheet(ui:UiController,onDone:()->Unit) {
+private const val mb=1048576L
+private val sizeChoices=listOf("小于 1 MB","1–10 MB","10–100 MB","100 MB–1 GB","1 GB 以上")
+private val bounds=listOf(0L,mb,10*mb,100*mb,1024*mb)
+private fun sizeChoice(min:Long?,max:Long?)=bounds.indices.firstOrNull {
+    min==bounds[it] && max==bounds.getOrNull(it+1)?.minus(1)
+}
+
+private fun dateSummary(from:Long?,until:Long?):String? {
+    if(from==null && until==null)return null
+    val first=from?.let(::day)
+    val last=until?.let{day(it-1)}
+    val today=java.time.LocalDate.now()
+    if(last==today && first!=null)when(first) {
+        today -> return "今天"
+        today.minusDays(6) -> return "近 7 天"
+        today.minusDays(29) -> return "近 30 天"
+        today.minusMonths(6).plusDays(1) -> return "近半年"
+        today.minusYears(1).plusDays(1) -> return "近一年"
+    }
+    if(first==last && last==today.minusDays(1))return "昨天"
+    return listOf(first ?: "不限",last ?: "不限").joinToString(" – ")
+}
+
+@Composable internal fun FilterPanel(ui:UiController,dismiss:()->Unit,open:(String)->Unit) {
+    val size=sizeChoice(ui.minBytes,ui.maxBytes)?.let{sizeChoices[it]} ?:
+        if(ui.minBytes==null && ui.maxBytes==null)null
+        else listOf(ui.minBytes,ui.maxBytes).joinToString(" – "){it?.let(::fileSize) ?: "不限"}
+    androidx.compose.ui.window.Dialog(dismiss,properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false)){
+        Surface(Modifier.padding(horizontal=20.dp).widthIn(max=320.dp),shape=RoundedCornerShape(24.dp),color=Palette.Canvas){
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=12.dp,vertical=12.dp)){
+                Row(Modifier.heightIn(min=60.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text("筛选",Modifier.weight(1f).padding(start=10.dp),fontSize=18.sp,fontWeight=FontWeight.Medium)
+                    GlyphButton(Glyph.Close,"关闭筛选",dismiss)
+                }
+                @Composable fun entry(icon:String,title:String,value:String?) {
+                    Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable{open(title)}
+                        .padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        if(icon==Glyph.Document)Box(Modifier.size(20.dp),contentAlignment=Alignment.Center){
+                            OutlineGlyph(R.drawable.fm_type,Modifier.size(14.dp,18.dp),Palette.Blue)
+                        } else Symbol(icon,size=20)
+                        Text(title,Modifier.padding(start=16.dp),fontSize=15.sp,fontWeight=FontWeight.Medium)
+                        Text(value ?: "不限",Modifier.weight(1f).padding(horizontal=12.dp),fontSize=14.sp,
+                            color=if(value==null)Palette.Muted else Palette.Blue,
+                            textAlign=androidx.compose.ui.text.style.TextAlign.End,
+                            maxLines=2,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Symbol(Glyph.Chevron,color=Palette.Muted,size=18)
+                    }
+                }
+                entry(Glyph.Document,"类型",ui.formats.takeIf{it.isNotEmpty()}?.joinToString("、"))
+                entry(Glyph.Storage,"大小",size)
+                entry(Glyph.Recent,"时间",dateSummary(ui.from,ui.until))
+            }
+        }
+    }
+}
+
+@Composable internal fun FilterSheet(ui:UiController,dimension:String,onDone:()->Unit) {
     var types by remember{mutableStateOf(ui.formats)}
     var min by remember{mutableStateOf(ui.minBytes)}
     var max by remember{mutableStateOf(ui.maxBytes)}
@@ -32,53 +89,61 @@ import kotlinx.coroutines.withContext
     var end by remember{mutableStateOf(ui.until)}
     val today=java.time.LocalDate.now()
     fun midnight(day:java.time.LocalDate)=day.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val mb=1048576L
-    Section("类型")
-    Row(Modifier.horizontalScroll(rememberScrollState())){(Discovery.categories+listOf("其他","文件夹","PDF","Word","Excel","PPT","TXT","JPG","PNG","GIF","WebP","HEIC")).forEach{t->Choice(t,t in types){types=if(t in types)types-t else types+t}}}
-    var customSize by remember{mutableStateOf(false)}
+    if(dimension=="类型"){
+        Section("文件类型")
+        Choice("不限",types.isEmpty()){types=emptySet()}
+        Row(Modifier.horizontalScroll(rememberScrollState())){(Discovery.categories+listOf("其他","文件夹","PDF","Word","Excel","PPT","TXT","JPG","PNG","GIF","WebP","HEIC")).forEach{t->Choice(t,t in types){types=if(t in types)types-t else types+t}}}
+    }
+    val savedCustom=sizeChoice(min,max)==null && (min!=null || max!=null)
+    var customSize by remember{mutableStateOf(savedCustom)}
+    // Preserve exact byte bounds when reopening a custom range, including fractional MB.
+    fun asMb(n:Long?)=if(savedCustom && n!=null)n.toBigDecimal().divide(mb.toBigDecimal()).stripTrailingZeros().toPlainString() else ""
     var unit by remember{mutableStateOf("MB")}
-    var loSize by remember{mutableStateOf("")}
-    var hiSize by remember{mutableStateOf("")}
+    var loSize by remember{mutableStateOf(asMb(min))}
+    var hiSize by remember{mutableStateOf(asMb(max))}
     val scale=when(unit){"GB"->mb*1024;"KB"->1024L;else->mb}
     fun bytes(v:String)=v.toBigDecimalOrNull()?.takeIf{it.signum()>=0}?.multiply(scale.toBigDecimal())?.let{runCatching{it.longValueExact()}.getOrNull()}
-    Section("大小")
-    Row(Modifier.horizontalScroll(rememberScrollState())){
-        Choice("不限",min==null && max==null && !customSize){min=null;max=null;customSize=false}
-        Choice("自定义",customSize){customSize=true}
-        listOf("小于 1 MB","1–10 MB","10–100 MB","100 MB–1 GB","1 GB 以上").forEachIndexed{i,s->
-            val bounds=listOf(0L,mb,10*mb,100*mb,1024*mb)
-            Choice(s,!customSize && min==bounds[i]){customSize=false;min=bounds[i];max=bounds.getOrNull(i+1)?.minus(1)}
+    if(dimension=="大小"){
+        Section("大小")
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+            Choice("不限",min==null && max==null && !customSize){min=null;max=null;customSize=false}
+            Choice("自定义",customSize){customSize=true}
+            sizeChoices.forEachIndexed{i,s->
+                Choice(s,!customSize && sizeChoice(min,max)==i){customSize=false;min=bounds[i];max=bounds.getOrNull(i+1)?.minus(1)}
+            }
         }
-    }
-    if(customSize){
-        Row{listOf("KB","MB","GB").forEach{v->Choice(v,unit==v){unit=v}}}
-        Row{
-            OutlinedTextField(loSize,{loSize=it},Modifier.weight(1f),singleLine=true,label={Text("最小")})
-            OutlinedTextField(hiSize,{hiSize=it},Modifier.weight(1f),singleLine=true,label={Text("最大")})
+        if(customSize){
+            Row{listOf("KB","MB","GB").forEach{v->Choice(v,unit==v){unit=v}}}
+            Row{
+                OutlinedTextField(loSize,{loSize=it},Modifier.weight(1f),singleLine=true,label={Text("最小")})
+                OutlinedTextField(hiSize,{hiSize=it},Modifier.weight(1f),singleLine=true,label={Text("最大")})
+            }
         }
     }
     val low=if(customSize)bytes(loSize) else min
     val high=if(customSize)bytes(hiSize) else max
     val sizeOk=(!customSize || (loSize.isBlank()||low!=null) && (hiSize.isBlank()||high!=null)) && (low==null || high==null || low<=high)
     if(!sizeOk)Text("请检查大小范围",color=Palette.Red)
-    Section("修改日期")
-    Row(Modifier.horizontalScroll(rememberScrollState())){
-        Choice("不限",start==null&&end==null){start=null;end=null}
-        listOf(1 to "今天",2 to "昨天",7 to "过去 7 天",30 to "过去 30 天",183 to "半年",365 to "一年").forEach{(d,s)->
-        val lo=midnight(when(d){183->today.minusMonths(6).plusDays(1);365->today.minusYears(1).plusDays(1);else->today.minusDays(d-1L)})
-        Choice(s,start==lo){start=lo;end=midnight(if(d==2)today else today.plusDays(1))}
-    }}
-    val context=LocalContext.current
-    fun pick(first:Boolean){
-        val date=(if(first)start else end?.minus(1))?.let(::day) ?: today
-        android.app.DatePickerDialog(context,{_,y,m,d->
-            val chosen=java.time.LocalDate.of(y,m+1,d)
-            if(first)start=midnight(chosen) else end=midnight(chosen.plusDays(1))
-        },date.year,date.monthValue-1,date.dayOfMonth).show()
-    }
-    Row{
-        TextButton({pick(true)}){Text(start?.let{day(it).toString()} ?: "开始日期")}
-        TextButton({pick(false)}){Text(end?.let{day(it-1).toString()} ?: "结束日期")}
+    if(dimension=="时间"){
+        Section("修改日期")
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+            Choice("不限",start==null&&end==null){start=null;end=null}
+            listOf(1 to "今天",2 to "昨天",7 to "过去 7 天",30 to "过去 30 天",183 to "半年",365 to "一年").forEach{(d,s)->
+            val lo=midnight(when(d){183->today.minusMonths(6).plusDays(1);365->today.minusYears(1).plusDays(1);else->today.minusDays(d-1L)})
+            Choice(s,start==lo){start=lo;end=midnight(if(d==2)today else today.plusDays(1))}
+        }}
+        val context=LocalContext.current
+        fun pick(first:Boolean){
+            val date=(if(first)start else end?.minus(1))?.let(::day) ?: today
+            android.app.DatePickerDialog(context,{_,y,m,d->
+                val chosen=java.time.LocalDate.of(y,m+1,d)
+                if(first)start=midnight(chosen) else end=midnight(chosen.plusDays(1))
+            },date.year,date.monthValue-1,date.dayOfMonth).show()
+        }
+        Row{
+            TextButton({pick(true)}){Text(start?.let{day(it).toString()} ?: "开始日期")}
+            TextButton({pick(false)}){Text(end?.let{day(it-1).toString()} ?: "结束日期")}
+        }
     }
     val datesOk=start==null || end==null || start!!<end!!
     if(!datesOk)Text("结束日期不能早于开始日期",color=Palette.Red)
@@ -200,7 +265,7 @@ import kotlinx.coroutines.withContext
         item{
             ui.trashTrail.lastOrNull()?.let{TextButton(ui::trashBack){Text("上一级 · "+it.name)}}
             Section("已删除文件","${ui.trashItems.size} 项 · ${fileSize(ui.trashItems.sumOf{it.size})}")
-            if(ui.trashItems.isEmpty())EmptyCard("回收站是空的","正常删除的文件会移到这里。",Glyph.Trash)}
+            if(ui.trashItems.isEmpty())EmptyCard("回收站是空的","",Glyph.Trash)}
         items(ui.trashItems,key={it.id}){entry->
             val file by produceState<FileEntry?>(null,entry.id){value=withContext(Dispatchers.IO){ui.app.repo.stat(entry.id)}}
             val mime=FileRepository.mime(entry.name)

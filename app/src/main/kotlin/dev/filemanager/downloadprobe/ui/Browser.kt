@@ -4,6 +4,7 @@ package dev.filemanager.downloadprobe.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
@@ -46,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.filemanager.downloadprobe.*
+import dev.filemanager.downloadprobe.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -288,39 +290,40 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
                     exit=shrinkHorizontally(Motion.time(),Alignment.End)+fadeOut(Motion.time(Motion.Fast))) {
                     SearchField(ui.query,{ui.searchChanged();ui.query=it},ui::back)
                 }
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                    listOf("类型","大小","日期").forEachIndexed {i,s->
-                        val set=when(i){0->ui.formats.isNotEmpty();1->ui.minBytes!=null||ui.maxBytes!=null;else->ui.from!=null||ui.until!=null}
-                        FilterChip(set,filter,modifier=Modifier.weight(1f),label={Text(s,maxLines=1,fontSize=13.sp)},trailingIcon={
-                            if(!set)Symbol("\uE5CF",size=16)
-                            else Symbol(Glyph.Close,Modifier.clickable {
-                            when(i){0->ui.formats=emptySet();1->{ui.minBytes=null;ui.maxBytes=null};else->{ui.from=null;ui.until=null}}
-                            ui.searchChanged();ui.refresh()
-                            },size=18,label="清除$s")
-                        })
-                    }
-                }
                 var choosing by remember { mutableStateOf(false) }
                 val global=if(ui.parent?.let(ui.app.repo::internal)==false && !ui.app.repo.isWorkspace(ui.parent))"本设备全部" else "全部可访问存储"
                 val local=ui.scopeType.ifEmpty{"当前文件夹"}
                 val canSwitch=ui.parent!=null || ui.scopeType.isNotEmpty()
-                Box {
-                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
-                        .clickable(enabled=canSwitch){choosing=true}
-                        .semantics { contentDescription="搜索范围" },
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Symbol(Glyph.Search,size=20,color=Palette.Blue)
-                        Box(Modifier.weight(1f).padding(horizontal=16.dp)){
-                            MovingLabel(if(ui.localSearch)local else global){ Text(it,fontSize=15.sp) }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp)
+                            .clickable(enabled=canSwitch){choosing=true}
+                            .semantics { contentDescription="搜索范围" },
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Symbol(Glyph.Search,size=20,color=Palette.Blue)
+                            Box(Modifier.weight(1f).padding(horizontal=16.dp)){
+                                MovingLabel(if(ui.localSearch)local else global){ Text(it,fontSize=15.sp) }
+                            }
+                            if(canSwitch)Symbol(if(choosing)"\uE5CE" else "\uE5CF",size=20,color=Palette.Blue)
                         }
-                        if(canSwitch)Symbol(if(choosing)"\uE5CE" else "\uE5CF",size=20,color=Palette.Blue)
+                        DropdownMenu(choosing,{choosing=false}){
+                            listOf(global,local).forEachIndexed { i,label ->
+                                DropdownMenuItem({Text(label)},{
+                                    choosing=false
+                                    if(ui.localSearch!=(i==1)){ui.localSearch=i==1;ui.refresh()}
+                                })
+                            }
+                        }
                     }
-                    DropdownMenu(choosing,{choosing=false}){
-                        listOf(global,local).forEachIndexed { i,label ->
-                            DropdownMenuItem({Text(label)},{
-                                choosing=false
-                                if(ui.localSearch!=(i==1)){ui.localSearch=i==1;ui.refresh()}
-                            })
+                    val active=ui.formats.isNotEmpty() || ui.minBytes!=null || ui.maxBytes!=null ||
+                        ui.from!=null || ui.until!=null
+                    IconButton(filter,Modifier.size(48.dp).semantics {
+                        stateDescription=if(active)"已筛选" else "未筛选"
+                    }) {
+                        Box(Modifier.size(40.dp).background(if(active)Palette.Blue else Palette.Pale,
+                            androidx.compose.foundation.shape.CircleShape),contentAlignment=Alignment.Center) {
+                            OutlineGlyph(R.drawable.fm_filter,Modifier.size(17.dp,16.dp),
+                                if(active)Palette.OnBlue else Palette.Blue,"筛选")
                         }
                     }
                 }
@@ -376,7 +379,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){EmptyCard("空文件夹","")}
                 return@Column
             }
-            EmptyCard(if(ui.screen==Screen.SEARCH) (if(ui.searchEmpty)"输入文件名或选择筛选条件" else "没有匹配的文件或文件夹") else if(home&&ui.roots.isEmpty())"尚未授权" else if(queue)"暂存区是空的" else if(home)"还没有最近文件" else "暂无文件",if(home&&ui.roots.isNotEmpty())"新建或下载的文件会显示在这里" else if(ui.screen==Screen.SEARCH&&!ui.searchEmpty)"换个关键词或移除部分筛选条件" else "")
+            EmptyCard(if(ui.screen==Screen.SEARCH) (if(ui.searchEmpty)"输入文件名或选择筛选条件" else "没有匹配的文件或文件夹") else if(home&&ui.roots.isEmpty())"尚未授权" else if(queue)"暂存区是空的" else if(home)"还没有最近文件" else "暂无文件","")
             if(home && ui.roots.isEmpty()){
                 Primary("前往授权",Modifier.fillMaxWidth(),onClick=grant)
                 Secondary("仅授权指定文件夹",Modifier.fillMaxWidth(),onClick=tree)

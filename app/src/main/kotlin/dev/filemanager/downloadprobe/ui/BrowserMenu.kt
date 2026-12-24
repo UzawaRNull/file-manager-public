@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
                 ui.grid=!ui.grid
                 ui.prefs.edit().putBoolean(if(ui.screen==Screen.CATEGORY)"grid:${ui.category}" else "grid",ui.grid).apply()
             }
+            if(dir!=null)item("粘贴",ui.canPaste){ui.requestImport(paste=true)}
             if(dir!=null)DropdownMenuItem(
                 text={Text("显示隐藏文件",fontSize=15.sp)},
                 trailingIcon={Switch(ui.hidden,null)},

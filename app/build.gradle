@@ -19,8 +19,8 @@ android {
         if (project.hasProperty('isolatedQa')) applicationIdSuffix = '.qa'
         minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = '1.0.0-rc3'
+        versionCode = 6
+        versionName = '1.0.0-rc4'
         testInstrumentationRunner = 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures { compose = true; buildConfig = true }
