@@ -1,10 +1,10 @@
-# Android 文件管理器
+# FileDock
 
 简体中文的本地文件管理器，适用于 Android 12 及以上版本。使用 Kotlin、Jetpack Compose 和 Material 3 构建。
 
-**当前版本为 [1.0.0-rc4](https://github.com/UzawaRNull/file-manager-public/releases/tag/v1.0.0-rc4)**，仍在测试中。真实设备上的下载监测、跨应用分享和覆盖升级还需验证。请先用备份或测试文件试用移动、删除和恢复功能。
+**当前版本为 [1.0.0-rc5](https://github.com/UzawaRNull/file-manager-public/releases/tag/v1.0.0-rc5)**，仍在测试中。真实设备上的下载监测、跨应用分享和覆盖升级还需验证。请先用备份或测试文件试用移动、删除和恢复功能。
 
-RC4 支持从文件菜单、多选工具栏和暂存区导入工作区。目录菜单新增粘贴，搜索筛选集中到漏斗按钮，精简了空状态和文件定位菜单。升级前请先导出工作区并核实备份。
+RC5 将应用更名为 FileDock，采用黄色文件夹和天空蓝停靠槽图标，放大了桌面图案。应用包名和签名证书沿用 RC4。系统桌面可能为透明图标添加底色。升级前请先导出工作区并核实备份。
 
 ## 常用场景
 

@@ -4,6 +4,7 @@ package dev.filemanager.downloadprobe.ui
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.shape.CircleShape
 import dev.filemanager.downloadprobe.R
@@ -126,6 +127,7 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
 @Composable internal fun Preferences(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit,monitor:(Boolean)->Unit){
     val p=ui.prefs
     val context=LocalContext.current
+    val appName = stringResource(R.string.app_name)
     val catalog=ui.app.catalog
     var revision by remember {mutableIntStateOf(0)}
     val listPosition=rememberSaveable(ui.setting,saver=ScrollState.Saver){ScrollState(0)}
@@ -144,7 +146,7 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
         when(ui.setting){
             ""->{
                 val icons=listOf("\uE51C",Glyph.Folder,"\uE8D8","\uF090",Glyph.Queue,"\uE32A","\uE897","\uE16C",Glyph.Info)
-                val summaries=listOf(listOf("跟随系统","浅色","深色")[ui.theme],"列表、排序与隐藏文件","启动行为",if(ui.monitoring)"已启用" else "已关闭",if(catalog.duration==0L)"永不过期" else "${catalog.duration/60000} 分钟","文件与通知","搜索历史","管理临时文件","文件管理器 ${BuildConfig.VERSION_NAME}")
+                val summaries=listOf(listOf("跟随系统","浅色","深色")[ui.theme],"列表、排序与隐藏文件","启动行为",if(ui.monitoring)"已启用" else "已关闭",if(catalog.duration==0L)"永不过期" else "${catalog.duration/60000} 分钟","文件与通知","搜索历史","管理临时文件","$appName ${BuildConfig.VERSION_NAME}")
                 listOf("外观设置","文件浏览","标签页设置","下载监测","文件暂存区","权限管理","隐私设置","缓存管理","关于软件").forEachIndexed{i,label->
                     ActionRow(icons[i],label,summaries[i]){ui.navigatingBack=false;ui.setting=label}
                 }
@@ -277,7 +279,10 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
             }
             "缓存管理"->CachePanel(ui)
             "关于软件"->{
-                Text("文件管理器  ${BuildConfig.VERSION_NAME} · ${BuildConfig.VERSION_CODE}")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Image(painterResource(R.drawable.ic_app), contentDescription = null, modifier = Modifier.size(48.dp))
+                    Text("$appName ${BuildConfig.VERSION_NAME} · ${BuildConfig.VERSION_CODE}")
+                }
                 Text("文件和历史记录仅保存在本机。应用没有网络权限。分享或上传由接收应用完成。")
                 Text("存储权限用于访问和整理本地文件，通知用于下载、暂存和任务提醒。聊天内不支持系统选择器时，请从暂存区主动分享。")
                 listOf("material_icons","noto_sans_sc").forEach{license->

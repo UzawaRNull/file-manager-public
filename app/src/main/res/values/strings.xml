@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">文件管理器</string>
+    <string name="app_name" translatable="false">FileDock</string>
+    <string name="monitor_status_title">%1$s · 下载监测中</string>
 </resources>

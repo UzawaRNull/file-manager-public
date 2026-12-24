@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,7 +199,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
     val counts = ui.counts
     ModalDrawerSheet(drawerShape=RoundedCornerShape(topEnd=20.dp,bottomEnd=20.dp),drawerContainerColor=Palette.Canvas,modifier=Modifier.width(316.dp).testTag("navigation-drawer")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=8.dp)) {
-            Text("文件管理器",Modifier.padding(16.dp),fontSize=21.sp,fontWeight=FontWeight.Medium)
+            Text(stringResource(R.string.app_name),Modifier.padding(16.dp),fontSize=21.sp,fontWeight=FontWeight.Medium)
             @Composable fun item(name:String,icon:String,detail:String="",selected:Boolean=false,modifier:Modifier=Modifier,click:()->Unit) {
                 val bg by animateColorAsState(if(selected)Palette.Pale else Palette.Canvas,Motion.time(),label="侧栏选中")
                 Row(modifier.fillMaxWidth().heightIn(min=48.dp).clip(RoundedCornerShape(24.dp)).background(bg)

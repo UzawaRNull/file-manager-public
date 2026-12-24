@@ -20,9 +20,9 @@ class DeliveryDocumentsProvider : DocumentsProvider() {
         val cursor = MatrixCursor(projection ?: ROOT_COLUMNS)
         listOf("recent" to "最近文件", "queue" to "文件暂存区").forEach { (id, title) ->
             cursor.newRow().put(cursor, Root.COLUMN_ROOT_ID, id).put(cursor, Root.COLUMN_DOCUMENT_ID, id)
-                .put(cursor, Root.COLUMN_TITLE, title).put(cursor, Root.COLUMN_SUMMARY, "文件管理器")
+                .put(cursor, Root.COLUMN_TITLE, title).put(cursor, Root.COLUMN_SUMMARY, app.getString(R.string.app_name))
                 .put(cursor, Root.COLUMN_FLAGS, Root.FLAG_LOCAL_ONLY or Root.FLAG_SUPPORTS_RECENTS)
-                .put(cursor, Root.COLUMN_MIME_TYPES, "*/*").put(cursor, Root.COLUMN_ICON, android.R.drawable.ic_menu_agenda)
+                .put(cursor, Root.COLUMN_MIME_TYPES, "*/*").put(cursor, Root.COLUMN_ICON, R.drawable.ic_app)
         }
         return cursor
     }

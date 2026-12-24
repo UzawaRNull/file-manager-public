@@ -1,0 +1,5 @@
+<!-- Enlarge only the launcher artwork by 15% on each side, using the transparent
+     margins of ic_app. Keep the shared vector at its original size on other surfaces. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_app"
+    android:inset="-15%" />

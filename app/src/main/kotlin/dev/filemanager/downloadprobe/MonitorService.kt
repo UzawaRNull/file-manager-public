@@ -230,7 +230,7 @@ class MonitorService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
             .setData(Uri.parse("fm-locate://monitor/settings")), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, MONITOR_CHANNEL).setSmallIcon(R.drawable.ic_app)
-            .setContentTitle("文件管理器 · 下载监测中").setContentText(message)
+            .setContentTitle(getString(R.string.monitor_status_title, getString(R.string.app_name))).setContentText(message)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
     }
     override fun onDestroy() { observers.values.forEach { it.close() }; contentObservers.values.forEach(contentResolver::unregisterContentObserver); scope.cancel(); super.onDestroy() }

@@ -1,1 +1,14 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#2457A7" android:pathData="M10,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z" /></vector>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="1254" android:viewportHeight="1254">
+    <!-- Use this vector directly. An adaptive icon can flatten transparent pixels onto black.
+         The unpainted gap keeps both shapes distinct when Android tints notification icons. -->
+    <path android:fillColor="#FCEA7B"
+        android:pathData="M500,364 H928 A56,56 0,0 1,984,420 V542 H500 Z" />
+    <path android:fillColor="#FD9914"
+        android:pathData="M270,500 V341 A57,57 0,0 1,327,284 H499 Q529,284 547,308 L638,429 V500 Z" />
+    <path android:fillColor="#FCCB2E"
+        android:pathData="M327,429 H927 A57,57 0,0 1,984,486 V786 A57,57 0,0 1,927,843 H327 A57,57 0,0 1,270,786 V486 A57,57 0,0 1,327,429 Z" />
+    <path android:fillColor="#6DBEF9"
+        android:pathData="M184,763 A35.5,35.5 0,0 1,255,763 V809 A62,62 0,0 0,317,871 H937 A62,62 0,0 0,999,809 V763 A35.5,35.5 0,0 1,1070,763 V852 A113,113 0,0 1,957,965 H297 A113,113 0,0 1,184,852 Z" />
+</vector>

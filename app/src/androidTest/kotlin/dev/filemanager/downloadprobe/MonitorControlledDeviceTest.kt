@@ -46,7 +46,8 @@ class MonitorControlledDeviceTest : IsolatedDeviceTest() {
             val bytes = pdf()
             File(directory, "old.pdf").writeBytes(bytes)
             val rootId = Uri.fromFile(directory).toString()
-            settings.edit().putBoolean("setup_done",true).putStringSet("monitor_ids", setOf(rootId)).putBoolean("monitoring", true).commit()
+            settings.edit().putBoolean("setup_done",true).putStringSet("monitor_ids", setOf(rootId))
+                .putBoolean("monitoring", true).putBoolean("light", false).commit()
             activity = instrumentation.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             instrumentation.runOnMainSync { MonitorService.start(app) }
             await(15_000) { app.getSharedPreferences("monitor_state", Context.MODE_PRIVATE).getStringSet("initialized", emptySet())!!.contains(rootId) }
@@ -54,6 +55,8 @@ class MonitorControlledDeviceTest : IsolatedDeviceTest() {
             val first = File(a, "same.pdf")
             first.writeBytes(bytes.copyOfRange(0, bytes.size / 2))
             SystemClock.sleep(12_000)
+            val status = manager.activeNotifications.single { it.notification.channelId == MonitorService.MONITOR_CHANNEL }
+            assertEquals("FileDock · 下载监测中", status.notification.extras.getString(android.app.Notification.EXTRA_TITLE))
             assertTrue("Partial PDF must not be offered", app.catalog.recent().none { it.id == Uri.fromFile(first).toString() })
             first.appendBytes(bytes.copyOfRange(bytes.size / 2, bytes.size))
             val second = File(b, "same.pdf")

@@ -1,8 +1,15 @@
 package dev.filemanager.downloadprobe
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Root
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -20,7 +27,7 @@ import org.junit.Test
 import java.io.File
 import java.util.UUID
 
-/** T-13, T-16–19, T-44, T-53. Seed legacy preferences only in the isolated QA package. */
+/** T-13, T-16–19, T-44, T-53–54. Seed legacy preferences only in the isolated QA package. */
 class NavDeviceTest : IsolatedDeviceTest() {
     @get:Rule val rule = createEmptyComposeRule()
     private val app get() = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as FmApplication
@@ -75,6 +82,56 @@ class NavDeviceTest : IsolatedDeviceTest() {
         rule.onNodeWithContentDescription("侧栏").performClick()
         rule.onNodeWithTag("drawer-recent").assertIsDisplayed().performClick()
         rule.waitUntil(20_000) { rule.onNodeWithTag("recent-tab").isDisplayed() }
+    }
+
+    @Test fun fileDockIdentityAndTransparentLauncher() {
+        val manager = app.packageManager
+        val launcher = checkNotNull(manager.getLaunchIntentForPackage(app.packageName))
+        val activity = manager.getActivityInfo(checkNotNull(launcher.component), 0)
+        check(activity.loadLabel(manager).toString() == "FileDock")
+        // Compare both resources at equal bounds before any launcher-specific masking.
+        fun render(icon: Drawable) = Bitmap.createBitmap(324, 324, Bitmap.Config.ARGB_8888).also {
+            icon.setBounds(0, 0, it.width, it.height)
+            icon.draw(Canvas(it))
+        }
+        fun artwork(image: Bitmap) = Rect().apply {
+            for (y in 0 until image.height) for (x in 0 until image.width) {
+                if (Color.alpha(image.getPixel(x, y)) >= 128) union(x, y, x + 1, y + 1)
+            }
+        }
+        val original = render(app.applicationInfo.loadIcon(manager))
+        val home = render(activity.loadIcon(manager))
+        val before = artwork(original)
+        val after = artwork(home)
+        check(before.width() in 227..231 && before.height() in 174..178)
+        check(after.width().toFloat() / before.width() in 1.28f..1.32f)
+        check(after.height().toFloat() / before.height() in 1.28f..1.32f)
+        check(after.centerX() in 160..164 && after.centerY() in 160..164)
+        check(home.getPixel(162, 20) == Color.TRANSPARENT)
+        check(home.getPixel(162, 162) == 0xFFFCCB2E.toInt())
+        check(home.getPixel(162, 239) == Color.TRANSPARENT)
+        check(home.getPixel(162, 260) == 0xFF6DBEF9.toInt())
+
+        val roots = DocumentsContract.buildRootsUri("${app.packageName}.recent")
+        val columns = arrayOf(Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_ICON)
+        checkNotNull(app.contentResolver.query(roots, columns, null, null, null)).use { cursor ->
+            val names = mutableListOf<String>()
+            while (cursor.moveToNext()) {
+                names += cursor.getString(0)
+                check(cursor.getString(1) == "FileDock" && cursor.getInt(2) == R.drawable.ic_app)
+            }
+            check(names == listOf("最近文件", "文件暂存区"))
+        }
+
+        launch().use { scenario ->
+            controller(scenario)
+            rule.onNodeWithContentDescription("侧栏").performClick()
+            rule.onNodeWithText("FileDock").assertIsDisplayed()
+            rule.onNodeWithText("设置").performScrollTo().performClick()
+            rule.onNodeWithText("FileDock ${BuildConfig.VERSION_NAME}").performScrollTo().assertIsDisplayed()
+            rule.onNodeWithText("关于软件").performClick()
+            rule.onNodeWithText("FileDock ${BuildConfig.VERSION_NAME} · ${BuildConfig.VERSION_CODE}").assertIsDisplayed()
+        }
     }
 
     private fun pick(folder: File) {
