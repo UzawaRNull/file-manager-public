@@ -39,13 +39,19 @@ class DeliveryCatalog(private val context: Context, private val repo: FileReposi
     /** Synchronous provider clients share the same grant-filtered snapshot as the app. */
     fun discover(): List<FileEntry> = index.read()
 
-    fun recordDownload(id: String, time: Long = System.currentTimeMillis(), source: String = "") = synchronized(lock) {
-        if (repo.isWorkspace(id)) return@synchronized
+    fun recordDownload(id: String, time: Long = System.currentTimeMillis(), source: String = "",
+        expected: String? = null): String? = synchronized(lock) {
+        if (repo.isWorkspace(id)) return@synchronized null
         val file = file(id)
         val version = signature(id)
+        // Bind the notice to this exact revision, even if the same path is overwritten next.
+        if (expected != null && expected != (if (version.startsWith("local:")) version else observedVersion(file)))
+            throw FileNotFoundException("文件正在变化，请稍后重试")
         write("recent", read("recent").filter { it.entry.id != id } + Reference(DeliveryEntry(id, file.name, time, true, source), version))
-        documentId(id, version); changed()
+        val token = documentId(id, version)
+        changed()
         index.changed(id)
+        token
     }
 
     val deadline get() = prefs.getLong("deadline", 0L)

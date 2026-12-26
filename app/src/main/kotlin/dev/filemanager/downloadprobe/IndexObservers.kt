@@ -10,8 +10,7 @@ import java.io.File
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Android can reuse one inotify watch descriptor per path in a process. Independent
- * FileObservers for discovery and download monitoring would displace each other's callbacks. */
+/** Coalesce discovery listeners sharing an inotify descriptor. Downloads use MediaStore only. */
 internal class IndexWatchRegistry {
     private val watches = mutableMapOf<File, SharedWatch>()
 

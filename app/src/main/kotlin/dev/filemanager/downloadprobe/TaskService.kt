@@ -18,7 +18,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/** FILE-05: bounded user-initiated file work, distinct from ongoing directory monitoring. */
+/** FILE-05: bounded user-initiated file work, distinct from ongoing download monitoring. */
 class TaskService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val app get() = application as FmApplication

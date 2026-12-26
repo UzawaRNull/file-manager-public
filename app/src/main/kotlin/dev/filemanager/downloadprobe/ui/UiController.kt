@@ -161,6 +161,7 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     fun readPermissions() {
         allFilesGranted = android.os.Environment.isExternalStorageManager()
         notificationsGranted = notificationsAllowed()
+        permissionRevision++
     }
     var roots by mutableStateOf<List<FileEntry>>(emptyList())
     var tabs by mutableStateOf<List<Tab>>(emptyList())
@@ -195,8 +196,9 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     var hidden by mutableStateOf(prefs.getBoolean("hidden",false))
     var ascending by mutableStateOf(true)
     var monitoring by mutableStateOf(prefs.getBoolean("monitoring", true))
-    var monitorIds by mutableStateOf(prefs.getStringSet("monitor_ids", emptySet())!!.toSet())
-    var monitorCopyIds by mutableStateOf(prefs.getStringSet("monitor_copy_ids", emptySet())!!.toSet())
+    var light by mutableStateOf(prefs.getBoolean("light", false))
+    var channelParent = "下载监测"
+    var permissionRevision by mutableIntStateOf(0)
     var theme by mutableStateOf(prefs.getInt("theme",0))
     var favorites by mutableStateOf(prefs.getString("favorites","")!!.lines().filter(String::isNotEmpty))
     var ask by mutableStateOf<Pair<String,()->Unit>?>(null)
@@ -234,22 +236,7 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         refresh()
     }
     fun resumeMonitor() {
-        if (!monitoring || !prefs.getBoolean("setup_done",false)) return
-        scope.launch {
-            val accessible = withContext(Dispatchers.IO) {
-                if (!prefs.contains("monitor_ids")) {
-                    val base = android.os.Environment.getExternalStorageDirectory()
-                    val defaults = listOf("Download","Tencent/QQfile_recv","tencent/QQfile_recv","Tencent/MicroMsg/Download","QQBrowser","UCDownloads","Android/media/com.tencent.mobileqq/Tencent/QQfile_recv")
-                    val ids = defaults.map { android.net.Uri.fromFile(java.io.File(base,it)).toString() }
-                    val saf = app.repo.roots().filter { it.id.startsWith("content:") && app.repo.internal(it.id) && it.name.lowercase() in setOf("download","qqfile_recv","qqbrowser","ucdownloads") }
-                    monitorIds = (ids+saf.map { it.id }).toSet()
-                    prefs.edit().putStringSet("monitor_ids",monitorIds).apply()
-                }
-                monitorIds.any { app.repo.stat(it)?.isDirectory == true }.also { if(!it)prefs.edit().putString("monitor_error","待授权").apply() }
-            }
-            if (accessible && monitoring) runCatching { MonitorService.start(app) }
-            else app.stopService(Intent(app,MonitorService::class.java))
-        }
+        if (prefs.getBoolean("setup_done", false)) MonitorService.start(app)
     }
     fun leaveSelection() {
         selected=emptySet()
@@ -478,7 +465,15 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         navigatingBack=true
         if(selecting){ leaveSelection();return }
         if(screen==Screen.TRASH && trashTrail.isNotEmpty()){trashBack();return}
-        if(screen==Screen.SETTINGS && setting.isNotEmpty()){setting="";return}
+        if ((screen == Screen.SETTINGS || screen == Screen.STORAGE) && setting.isNotEmpty()) {
+            setting = when (setting) {
+                "通知类型" -> "下载监测"
+                "通知渠道" -> channelParent
+                "指定文件夹", "通知权限" -> "权限管理"
+                else -> ""
+            }
+            if (screen == Screen.SETTINGS || setting.isNotEmpty()) return
+        }
         if(screen==Screen.FOLDERS || screen==Screen.CATEGORY || screen==Screen.HOME){
             val t=tabs.firstOrNull{it.key==active}
             val previous=paths[active]?.takeIf{returnRoute==null || it.size>locationDepth}?.removeLastOrNull()

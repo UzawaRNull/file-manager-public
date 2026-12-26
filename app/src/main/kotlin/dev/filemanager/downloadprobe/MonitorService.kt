@@ -17,166 +17,172 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.os.UserManager
-import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.util.Log
 import android.system.Os
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import org.json.JSONObject
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
-/** DL-01/02: watches only explicitly selected accessible directories, never source-app private data. */
+/** DL-01/07. One conflated observer and one serialized writer, regardless of the number of files. */
 class MonitorService : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val wake = Channel<Unit>(Channel.CONFLATED)
     private val app get() = application as FmApplication
     private val settings get() = getSharedPreferences("settings", MODE_PRIVATE)
-    private val state get() = getSharedPreferences("monitor_state", MODE_PRIVATE)
     private val manager get() = getSystemService(NotificationManager::class.java)
-    private val observers = HashMap<String, java.io.Closeable>()
-    private val contentObservers = HashMap<String, ContentObserver>()
-    private val mutations = ConcurrentHashMap<String, Long>()
-    private val candidates = HashMap<String, Candidate>()
-    private var running = false
-    private var firstScan = true
-    private data class Candidate(val signature: String, val changedAt: Long, val detectedAt: Long)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val media by lazy { MonitorMedia(app) }
+    private var worker: Job? = null
+    private var registered = false
+    private var epoch = -1L
+    private var foreground = false
+    private val observer = object : ContentObserver(null) {
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            val volume = uri?.pathSegments?.firstOrNull()
+            // Providers may publish the same change on the synthetic external volume.
+            if (volume == null || volume == MediaStore.VOLUME_EXTERNAL || volume == MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                wake.trySend(Unit)
+        }
+        override fun onChange(selfChange: Boolean) = onChange(selfChange, null)
+    }
 
     override fun onCreate() {
         super.onCreate()
-        manager.createNotificationChannel(NotificationChannel(MONITOR_CHANNEL, "下载监测状态", NotificationManager.IMPORTANCE_LOW))
-        manager.createNotificationChannel(NotificationChannel(DownloadAlerts.CHANNEL, "下载完成", NotificationManager.IMPORTANCE_LOW).apply { setSound(null, null); enableVibration(false) })
+        ensureChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { settings.edit().putBoolean("monitoring", false).apply(); stopSelf(); return START_NOT_STICKY }
-        if (!settings.getBoolean("monitoring", false) || !getSystemService(UserManager::class.java).isUserUnlocked) {
-            stopSelf(); return START_NOT_STICKY
+        if (!enabled(this)) {
+            shutdown()
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
-        val status = statusNotification("正在检查所选目录")
-        if (settings.getBoolean("light",false)) stopForeground(STOP_FOREGROUND_REMOVE)
-        else if (Build.VERSION.SDK_INT >= 34) startForeground(MONITOR_ID, status, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(MONITOR_ID, status)
-        wake.trySend(Unit)
-        if (!running) {
-            running = true
-            // FileObserver is the primary trigger. Idle reconciliation covers missed provider events.
-            scope.launch { while (isActive) { wake.trySend(Unit); delay(120_000) } }
-            scope.launch {
-                for (ignored in wake) {
-                    delay(300)
-                    runCatching {
-                        scan()
-                        if (candidates.isNotEmpty()) scope.launch { delay(2500); wake.trySend(Unit) }
-                    }.onFailure {
-                        Log.w(TAG, "scan_failed: ${it.javaClass.simpleName}")
-                        settings.edit().putString("monitor_error", "监测暂不可用：${it.message ?: "无法访问所选目录"}").apply()
-                        if (!settings.getBoolean("light",false)) manager.notify(MONITOR_ID, statusNotification("监测暂不可用，请检查目录权限"))
-                    }
-                }
+        val light = settings.getBoolean("light", false)
+        if (light) {
+            if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            val status = statusNotification(if (app.monitorAccess() == "primary") "实时监测已开启" else "仅识别系统允许访问的下载")
+            if (Build.VERSION.SDK_INT >= 34) startForeground(MONITOR_ID, status, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(MONITOR_ID, status)
+        }
+        foreground = !light
+        if (epoch != lifecycle.get() || worker?.isActive != true) {
+            val previous = worker
+            previous?.cancel()
+            epoch = lifecycle.get()
+            val session = epoch
+            if (!registered) {
+                contentResolver.registerContentObserver(Uri.parse("content://media"), true, observer)
+                registered = true
             }
-        }
-        return if(settings.getBoolean("light",false)) START_NOT_STICKY else START_STICKY
+            worker = scope.launch {
+                previous?.join()
+                collect(session)
+            }
+        } else wake.trySend(Unit)
+        return if (light) START_NOT_STICKY else START_STICKY
     }
 
-    private fun scan() {
-        val selected = settings.getStringSet("monitor_ids", emptySet())!!.toSet()
-        val excluded = settings.getStringSet("excluded", emptySet()).orEmpty()
-        val shallow = settings.getStringSet("shallow", emptySet()).orEmpty()
-        val disabled = settings.getStringSet("muted_types", emptySet()).orEmpty()
-        val copyRoots = settings.getStringSet("monitor_copy_ids", emptySet())!!.intersect(selected)
-        val known = runCatching { JSONObject(state.getString("known", "{}")!!) }.getOrElse { JSONObject() }
-        val initialized = state.getStringSet("initialized", emptySet())!!.toMutableSet()
-        val directories = HashSet<String>()
-        val currentIds = HashSet<String>()
-        val errors = mutableListOf<String>()
-        var changed = false
-        selected.forEach { root ->
-            if (app.repo.isWorkspace(root) || app.repo.stat(root)?.isDirectory != true) return@forEach
-            // An explicitly nested root must not bypass an excluded ancestor.
-            if (excluded.isNotEmpty()) {
-                val ancestors = hashSetOf<String>()
-                var current: String? = root
-                while (current != null && ancestors.add(current)) {
-                    if (current in excluded) return@forEach
-                    current = app.repo.stat(current)?.parentId
+    private data class Candidate(val row: DownloadRow, val firstSeen: Long, val detectedAt: Long,
+        val signature: String? = null, val changedAt: Long = firstSeen, val due: Long = firstSeen)
+
+    private suspend fun collect(session: Long) {
+        val events = DownloadEvents()
+        val waiting = mutableMapOf<Long, Candidate>()
+        var failures = 0
+        while (currentCoroutineContext().isActive && session == lifecycle.get()) {
+            try {
+                events.read(media::stamp, media::changes)
+                val boundary = checkNotNull(events.checkpoint)
+                if (boundary.access.isEmpty()) {
+                    withContext(Dispatchers.Main) { if (session == lifecycle.get() && !enabled(app)) stopSelf() }
+                    return
                 }
-            }
-            val files = mutableListOf<FileEntry>()
-            val seen = HashSet<String>()
-            val pending = java.util.ArrayDeque<String>().apply { add(root) }
-            var complete = true
-            while (pending.isNotEmpty()) {
-                if (!scope.isActive) return
-                val directory = pending.removeFirst()
-                if (!seen.add(directory) || directory in excluded || directory in directories) continue
-                directories.add(directory)
-                try {
-                    app.repo.list(directory).forEach {
-                        if (!Discovery.excluded(it.name)) {
-                            if (!it.isDirectory) files.add(it)
-                            else if (root !in shallow && !it.name.equals("DCIM",true) &&
-                                !it.name.lowercase().startsWith("screen")) pending.add(it.id)
-                        }
+                val rows = events.candidates
+                waiting.keys.retainAll(rows.mapTo(hashSetOf()) { it.id })
+                for (row in rows) {
+                    currentCoroutineContext().ensureActive()
+                    if (session != lifecycle.get()) return
+                    val now = SystemClock.elapsedRealtime()
+                    val previous = waiting[row.id]
+                    val candidate = previous?.takeIf { it.row == row }
+                        ?: Candidate(row, now, System.currentTimeMillis())
+                    if (candidate.due > now) continue
+                    val next = if (row.supported(packageName))
+                        verify(candidate, boundary, session, now) else null
+                    if (next != null) waiting[row.id] = next
+                    else {
+                        events.finish(row.id)
+                        waiting.remove(row.id)
                     }
-                } catch (error: Exception) { complete = false; errors.add(error.message ?: "目录不可访问") }
-            }
-            files.forEach fileLoop@ { file ->
-                if (!currentIds.add(file.id)) return@fileLoop
-                val fingerprint = runCatching { app.catalog.observedVersion(file) }.getOrNull() ?: return@fileLoop
-                if (firstScan || root !in initialized || Discovery.kind(file) in disabled || Discovery.capture(file) || OwnWrites.contains(file)) { known.put(file.id, fingerprint); changed = true; return@fileLoop }
-                if (DownloadReadiness.isTemporary(file.name)) return@fileLoop
-                if (known.optString(file.id) == fingerprint) { candidates.remove(file.id); return@fileLoop }
-                val now = SystemClock.elapsedRealtime()
-                val previous = candidates[file.id]
-                val eventTime = mutations[file.id] ?: 0L
-                if (previous == null || previous.signature != fingerprint || eventTime > previous.changedAt) {
-                    candidates[file.id] = Candidate(fingerprint, maxOf(now, eventTime), previous?.detectedAt ?: System.currentTimeMillis())
-                    return@fileLoop
                 }
-                // Stability is a candidate heuristic, not proof the source application finished downloading.
-                // Source-specific CLOSE_WRITE/rename/multi-stage behavior still requires device acceptance.
-                if (!DownloadReadiness.isStable(previous.changedAt, now)) return@fileLoop
-                if (!readable(file)) {
-                    if (now - previous.changedAt > 60_000) {
-                        known.put(file.id, fingerprint)
-                        changed = true
-                        candidates.remove(file.id)
-                    }
-                    return@fileLoop
+                if (BuildConfig.DEBUG && readyGeneration < 0 && session == lifecycle.get())
+                    readyGeneration = boundary.generation
+                if (session == lifecycle.get()) errorMessage.value = null
+                failures = 0
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (session != lifecycle.get()) return
+                errorMessage.value = "下载监测暂不可用，稍后将重试"
+                if (BuildConfig.DEBUG) Log.w(TAG, "delta_failed: ${error.javaClass.simpleName}")
+                // Retry transient provider failures without moving the checkpoint or polling when idle.
+                failures++
+                if (failures <= 5) {
+                    delay(1000L shl failures)
+                    continue
                 }
-                val time = System.currentTimeMillis()
-                val savedCopy = copyRoots.any { runCatching { app.repo.isDescendant(file.id, it) }.getOrDefault(false) }
-                app.catalog.recordDownload(file.id, time, if (savedCopy) "保存副本" else "")
-                known.put(file.id, fingerprint)
-                check(state.edit().putString("known", known.toString()).commit()) { "无法保存监测状态" }
-                changed = true
-                candidates.remove(file.id)
-                if (BuildConfig.DEBUG) Log.i(TAG, "detected id=${app.catalog.documentId(file.id)} firstSeen=${previous.detectedAt} readableAt=$time")
-                notifyFile(file, time, savedCopy)
+                wake.receive()
+                failures = 0
+                continue
             }
-            // A failed first scan must not seed an empty baseline and later announce all old files.
-            if (complete && initialized.add(root)) changed = true
+            val due = waiting.values.minOfOrNull { it.due }
+            if (due == null) wake.receive()
+            else withTimeoutOrNull((due - SystemClock.elapsedRealtime()).coerceAtLeast(1)) { wake.receive() }
+            delay(180)
+            wake.tryReceive()
         }
-        firstScan = false
-        if (changed) check(state.edit().putString("known", known.toString()).putStringSet("initialized", initialized).commit()) { "无法保存监测基线" }
-        candidates.keys.retainAll(currentIds)
-        mutations.keys.retainAll(currentIds)
-        updateObservers(directories)
-        val message = when {
-            directories.isEmpty() -> "待授权"
-            errors.isNotEmpty() -> "部分目录不可访问，请检查权限"
-            else -> "正在监测 ${selected.size} 个文件夹"
-        }
-        settings.edit().putString("monitor_error", if (directories.isEmpty()) "待授权" else if (errors.isEmpty()) "" else errors.distinct().joinToString("；")).apply()
-        if (!settings.getBoolean("light",false)) manager.notify(MONITOR_ID, statusNotification(message))
     }
+
+    private suspend fun verify(candidate: Candidate, boundary: MediaStamp, session: Long, now: Long): Candidate? {
+        val row = candidate.row
+        fun retry(): Candidate? = if (now - candidate.firstSeen >= 60_000) null else candidate.copy(due = now + 2500)
+        val file = media.file(row, boundary.access) ?: return retry()
+        if (muted(file) || OwnWrites.contains(file)) return null
+        val signature = runCatching { app.catalog.observedVersion(file) }.getOrNull() ?: return retry()
+        if (candidate.signature != signature)
+            return candidate.copy(signature = signature, changedAt = now, due = now + DownloadReadiness.STABLE_MS)
+        if (!DownloadReadiness.isStable(candidate.changedAt, now) || !readable(file)) return retry()
+        if (app.repo.stat(file.parentId!!)?.isDirectory != true) return retry()
+        val current = media.current(row.id) ?: return null
+        if (current != row) {
+            if (current.modified > boundary.generation) wake.trySend(Unit)
+            return retry()
+        }
+        if (!media.stamp().continues(boundary) || OwnWrites.contains(file) || muted(file)) return null
+        currentCoroutineContext().ensureActive()
+        if (session != lifecycle.get() || !enabled(app)) return null
+        val savedCopy = row.evidence == TransferEvidence.SAVED_COPY
+        val time = System.currentTimeMillis()
+        val token = try {
+            app.catalog.recordDownload(file.id, time, if (savedCopy) "保存副本" else "", signature)
+                ?: return null
+        } catch (_: java.io.IOException) { return retry() }
+        if (BuildConfig.DEBUG) Log.i(TAG, "detected firstSeen=${candidate.detectedAt} readableAt=$time")
+        // Serialize the final switch check with stop() on the main thread. No storage reads of
+        // file contents or directory walks occur here. A denied notification grant is independent.
+        withContext(Dispatchers.Main) {
+            if (session == lifecycle.get() && enabled(app) && app.monitorAccess() == boundary.access && !muted(file)) {
+                try { DownloadAlerts(app).post(file, token, time, savedCopy) }
+                catch (_: SecurityException) { /* System notification permission changed during delivery. */ }
+            }
+        }
+        return null
+    }
+
+    private fun muted(file: FileEntry) =
+        Discovery.kind(file) in settings.getStringSet("muted_types", emptySet()).orEmpty()
 
     private fun readable(file: FileEntry): Boolean = runCatching {
         if (file.size <= 0) return@runCatching false
@@ -199,67 +205,88 @@ class MonitorService : Service() {
         } else app.repo.openRead(file.id).use { it.read() >= 0 }
     }.getOrDefault(false)
 
-    private fun updateObservers(directories: Set<String>) {
-        (observers.keys - directories).forEach { observers.remove(it)?.close() }
-        (contentObservers.keys - directories).forEach { contentObservers.remove(it)?.let(contentResolver::unregisterContentObserver) }
-        directories.forEach { id ->
-            val uri = Uri.parse(id)
-            if (uri.scheme == "file" && id !in observers) {
-                val directory = File(uri.path ?: return@forEach)
-                observers[id] = app.watches.watch(directory) { _, path ->
-                    if (path != null) mutations[Uri.fromFile(File(directory, path)).toString()] = SystemClock.elapsedRealtime()
-                    wake.trySend(Unit)
-                }
-            } else if (uri.scheme == "content" && id !in contentObservers) {
-                runCatching {
-                    val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, DocumentsContract.getDocumentId(uri))
-                    val observer = object : ContentObserver(Handler(Looper.getMainLooper())) { override fun onChange(selfChange: Boolean) { wake.trySend(Unit) } }
-                    contentResolver.registerContentObserver(children, true, observer)
-                    contentObservers[id] = observer
-                }
-            }
-        }
-    }
-
-    private fun notifyFile(file: FileEntry, detectedAt: Long, savedCopy: Boolean) {
-        try { DownloadAlerts(this).post(file, app.catalog.documentId(file.id), detectedAt, savedCopy) }
-        catch (_: SecurityException) { settings.edit().putString("monitor_error", "通知权限未开启").apply() }
-    }
-
     private fun statusNotification(message: String): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .setData(Uri.parse("fm-locate://monitor/settings")), PendingIntent.FLAG_IMMUTABLE)
+            .setData(Uri.parse("fm-locate://monitor/settings"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, MONITOR_CHANNEL).setSmallIcon(R.drawable.ic_app)
             .setContentTitle(getString(R.string.monitor_status_title, getString(R.string.app_name))).setContentText(message)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
     }
-    override fun onDestroy() { observers.values.forEach { it.close() }; contentObservers.values.forEach(contentResolver::unregisterContentObserver); scope.cancel(); super.onDestroy() }
+    private fun shutdown() {
+        if (registered) {
+            contentResolver.unregisterContentObserver(observer)
+            registered = false
+        }
+        worker?.cancel()
+        if (foreground) stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+        readyGeneration = -1
+    }
+
+    override fun onDestroy() { shutdown(); scope.cancel(); super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
+
     companion object {
         private const val TAG = "DownloadMonitor"
         internal const val MONITOR_CHANNEL = "download_monitor"
         private const val MONITOR_ID = 1001
-        private const val ACTION_STOP = "dev.filemanager.downloadprobe.STOP_MONITOR"
-        fun start(context: Context) {
-            context.getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("monitoring", true).apply()
-            try {
-                val service=Intent(context, MonitorService::class.java)
-                // Lightweight monitoring is a regular service. Android may suspend or stop it in background.
-                if(context.getSharedPreferences("settings", MODE_PRIVATE).getBoolean("light",false)) context.startService(service)
-                else context.startForegroundService(service)
-            }
-            catch (error: RuntimeException) {
-                context.getSharedPreferences("settings", MODE_PRIVATE).edit().putString("monitor_error", "系统暂不允许后台启动，请打开应用重新启用").apply()
-                throw error
+        private val lifecycle = AtomicLong()
+        internal val errorMessage = MutableStateFlow<String?>(null)
+        @Volatile internal var readyGeneration = -1L
+            private set
+
+        internal fun ensureChannels(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            for ((id, label) in listOf(MONITOR_CHANNEL to "下载监测状态", DownloadAlerts.CHANNEL to "下载完成")) {
+                manager.createNotificationChannel(NotificationChannel(id, label, NotificationManager.IMPORTANCE_LOW).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                })
             }
         }
-        fun stop(context: Context) { context.getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("monitoring", false).apply(); context.stopService(Intent(context, MonitorService::class.java)) }
+
+        private fun enabled(context: Context): Boolean {
+            if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return false
+            val prefs = context.getSharedPreferences("settings", MODE_PRIVATE)
+            return prefs.getBoolean("setup_done", false) && prefs.getBoolean("monitoring", true) &&
+                (context.applicationContext as FmApplication).monitorAccess().isNotEmpty()
+        }
+
+        /** Starting from boot or a permission callback must never turn the user's choice back on. */
+        fun start(context: Context) {
+            if (!enabled(context)) {
+                suspendMonitoring(context)
+                return
+            }
+            val service = Intent(context, MonitorService::class.java)
+            try {
+                if (context.getSharedPreferences("settings", MODE_PRIVATE).getBoolean("light", false))
+                    context.startService(service)
+                else context.startForegroundService(service)
+                errorMessage.value = null
+            } catch (_: RuntimeException) {
+                errorMessage.value = "系统暂不允许后台启动，请重新打开应用"
+            }
+        }
+
+        private fun suspendMonitoring(context: Context) {
+            lifecycle.incrementAndGet()
+            readyGeneration = -1
+            errorMessage.value = null
+            context.stopService(Intent(context, MonitorService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("monitoring", false).apply()
+            suspendMonitoring(context)
+        }
     }
 }
 
 /** Pure candidate checks, deliberately independent of fixture names/content or wall-clock timestamps. */
 internal object DownloadReadiness {
-    fun fingerprint(size: Long, modified: Long) = "$size:$modified"
+    const val STABLE_MS = 10_000L
     fun isTemporary(name: String): Boolean = name.startsWith(".") || listOf(".tmp", ".part", ".partial", ".crdownload", ".download", ".temp").any { name.endsWith(it, true) }
-    fun isStable(changedAt: Long, now: Long): Boolean = now >= changedAt && now - changedAt >= 10_000
+    fun isStable(changedAt: Long, now: Long): Boolean = now >= changedAt && now - changedAt >= STABLE_MS
 }

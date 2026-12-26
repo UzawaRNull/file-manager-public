@@ -42,7 +42,7 @@ $env:JAVA_HOME = Split-Path (Split-Path (Get-Command java.exe).Source)
 ```powershell
 ./scripts/test/Test-Visual.ps1 -Serial emulator-5580
 ./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -Widths 360 -Fonts 1 -NoMotion
-./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -RunName rc6
+./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -RunName rc7
 ```
 
 指定新的 `-RunName` 可在 build/visual 下另建目录保存截图，保留以往的结果。
@@ -70,3 +70,9 @@ $env:JAVA_HOME = Split-Path (Split-Path (Get-Command java.exe).Source)
 默认输出在系统临时目录下的 `fm-checks/standard/app` 或 `fm-checks/isolated/app`。可用 `-BuildDir` 指向专用 ASCII 绝对路径。JUnit XML 位于该目录下的 `test-results/testDebugUnitTest/`，Lint 位于 `reports/`。接收器产物和报告在 `test-apps/share-receiver/build/`。避免同时运行多个使用同一输出目录或设备的检查。
 
 真实下载来源、跨应用接收、正式签名与升级兼容性需要单独验证。模拟器结果不能替代真机验证。
+
+## 下载监测的隔离验证
+
+RC7 起，下载提醒以系统媒体索引为发现来源。DownloadEventsTest 检查代次、重新授权、正式发布、来源冲突及重复事件。MonitorControlledDeviceTest 由独立写入方创建带随机标识的系统索引样本，核对未完成文件、同名定位、重新下载、过滤及停用。MonitorSettingsDeviceTest 从实际状态通知进入设置，验证模式、筛选、渠道、重置及主题。两项设备测试随隔离包的全量测试执行。
+
+受控网络来源标志和浏览器传输样本只用于验证对应环节。实际应用下载应另记来源完成时间、检测时间和通知可见时间，单列漏报、误报和超时。覆盖升级时核对原有数据、授权、偏好、暂存引用和通知。不要为解决签名冲突卸载应用。

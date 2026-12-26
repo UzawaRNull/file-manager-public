@@ -18,7 +18,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,7 +86,7 @@ internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
     val pager=rememberPagerState {5}
     val artwork=listOf(R.drawable.intro_0,R.drawable.intro_1,R.drawable.intro_2,R.drawable.intro_3,R.drawable.intro_4)
     val titles=listOf("最近文件，按来源找","两个目录，来回切换","下载完成，一点就到","选择适合你的监测方式","暂存一次，随处取用")
-    val texts=listOf("刚下载的文档、照片和录音都在这里。按时间和来源分组，展开就能看全。","打开多个标签页，在不同文件夹间复制和移动，保留原来的位置。","点通知进入文件目录，也可以直接暂存或分享。","实时监测会显示状态通知，可在系统通知渠道中隐藏。轻量监测可能延迟或遗漏。","从悬浮入口、通知或系统文件选择器访问暂存区。暂存只保存引用。")
+    val texts=listOf("刚下载的文档、照片和录音都在这里。按时间和来源分组，展开就能看全。","打开多个标签页，在不同文件夹间复制和移动，保留原来的位置。","FileDock 通过系统媒体索引识别下载。下载完成后静默提醒，点通知可定位文件，也能暂存或分享。","实时监测会显示静默状态通知，可在系统设置里隐藏。轻量监测没有常驻通知，提醒可能延迟或遗漏。","从悬浮入口、通知或系统文件选择器访问暂存区。暂存只保存引用。")
     Column(Modifier.fillMaxSize().padding(horizontal=if(grants)0.dp else 24.dp,vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(!grants){
             val lastPage=pager.currentPage==pager.pageCount-1
@@ -113,7 +112,7 @@ internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
         }else{
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())){
                 Text("权限设置",Modifier.padding(horizontal=20.dp,vertical=20.dp),fontSize=26.sp,fontWeight=FontWeight.Bold)
-                Text("按需授权，稍后也可以在设置中调整。",Modifier.padding(horizontal=20.dp),color=Palette.Muted)
+                Text("文件访问和通知可分别授权，稍后也能调整。",Modifier.padding(horizontal=20.dp),color=Palette.Muted)
                 Spacer(Modifier.height(32.dp))
                 PermissionRows(ui,all,tree,notify)
             }
@@ -123,21 +122,30 @@ internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
     }
 }
 @Composable private fun PermissionRows(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit){
-    ActionRow(Glyph.Folder,"所有文件访问权限",if(ui.allFilesGranted)"已授权" else "浏览、搜索、整理和监测本地文件",onClick=all)
-    ActionRow("\uE32A","仅授权指定文件夹","已授权 ${ui.roots.count{it.id.startsWith("content:")}} 个文件夹",onClick=tree)
+    ActionRow(Glyph.Folder,"所有文件访问权限",if(ui.allFilesGranted)"已允许 · 仍受系统目录限制" else "浏览、搜索、整理文件并识别下载",onClick=all)
+    val folders = ui.roots.filter { it.id.startsWith("content:") }
+    val grant = when (folders.size) {
+        0 -> "浏览指定文件夹"
+        1 -> "已授权${folders.single().name}"
+        else -> "已授权 ${folders.size} 个文件夹"
+    }
+    ActionRow("\uE32A","仅授权指定文件夹",if (ui.allFilesGranted) grant else "$grant · 下载识别受限",onClick=tree)
     Section("通知")
     ActionRow(Glyph.Notification,"允许通知",if(ui.notificationsGranted)"已允许" else "接收下载完成、暂存和任务提醒",onClick=notify)
 }
 
-@Composable internal fun Preferences(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit,monitor:(Boolean)->Unit){
+@Composable internal fun Preferences(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit){
     val p=ui.prefs
     val context=LocalContext.current
     val appName = stringResource(R.string.app_name)
     val catalog=ui.app.catalog
     var revision by remember {mutableIntStateOf(0)}
+    var confirmingReset by rememberSaveable { mutableStateOf(false) }
+    var resetNotice by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(ui.setting) { if (ui.setting != "文件暂存区") resetNotice = false }
     val listPosition=rememberSaveable(ui.setting,saver=ScrollState.Saver){ScrollState(0)}
     val insetRows = ui.setting == "文件暂存区" || ui.setting == "隐私设置"
-    Column(Modifier.fillMaxSize().verticalScroll(listPosition).padding(horizontal=if(ui.setting=="" || insetRows)0.dp else 16.dp)){
+    Column(Modifier.fillMaxSize().verticalScroll(listPosition).padding(horizontal=if(ui.setting !in setOf("外观设置","文件浏览","标签页设置","缓存管理","关于软件"))0.dp else 16.dp)){
         @Composable fun toggle(label:String,key:String,default:Boolean=true,detail:String="",change:(Boolean)->Unit={}) {
             var enabled by remember(key,revision){mutableStateOf(p.getBoolean(key,default))}
             Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(end=if(insetRows)16.dp else 0.dp),verticalAlignment=Alignment.CenterVertically){
@@ -151,15 +159,36 @@ internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
         when(ui.setting){
             ""->{
                 val icons=listOf("\uE51C",Glyph.Folder,"\uE8D8","\uF090",Glyph.Queue,"\uE32A","\uE897","\uE16C",Glyph.Info)
-                val summaries=listOf(listOf("跟随系统","浅色","深色")[ui.theme],"列表、排序与隐藏文件","启动行为",if(ui.monitoring)"已启用" else "已关闭",if(catalog.duration==0L)"永不过期" else "${catalog.duration/60000} 分钟","文件与通知","搜索历史","管理临时文件","$appName ${BuildConfig.VERSION_NAME}")
+                val summaries=listOf(listOf("跟随系统","浅色","深色")[ui.theme],"列表、排序与隐藏文件","启动行为",ui.monitorSummary,if(catalog.duration==0L)"永不过期" else "${catalog.duration/60000} 分钟","文件与通知","搜索历史","管理临时文件","$appName ${BuildConfig.VERSION_NAME}")
                 listOf("外观设置","文件浏览","标签页设置","下载监测","文件暂存区","权限管理","隐私设置","缓存管理","关于软件").forEachIndexed{i,label->
                     ActionRow(icons[i],label,summaries[i]){ui.navigatingBack=false;ui.setting=label}
                 }
-                Button({ui.ask="恢复默认设置？文件、收藏、历史、授权、监测开关和当前暂存期限都会保留。" to {
-                    val edit=p.edit()
-                    p.all.keys.filter{it.startsWith("grid")||it.startsWith("asc:")||it.startsWith("sort:")||it in listOf("theme","hidden","startup","stageNotifications","light","muted_types")}.forEach{edit.remove(it)}
-                    edit.apply();ui.theme=0;ui.hidden=false;revision++;ui.runIo{catalog.setDuration(600000,true)};ui.resumeMonitor()
-                }},Modifier.padding(16.dp).fillMaxWidth().heightIn(min=48.dp),colors=ButtonDefaults.buttonColors(containerColor=Palette.Red)){Text("恢复默认设置")}
+                if (confirmingReset) AlertDialog(onDismissRequest = { confirmingReset = false },
+                    title = { Text("恢复默认设置？") },
+                    text = { Text("恢复外观、排序、标签页、实时监测和通知偏好。当前暂存期不变，下次为 10 分钟。保留文件、回收站、收藏、历史、隐私、授权和监测总开关。") },
+                    dismissButton = { TextButton({ confirmingReset = false }) { Text("取消") } },
+                    confirmButton = { Button({
+                        confirmingReset = false
+                        val edit = p.edit()
+                        p.all.keys.filter { it.startsWith("grid") || it.startsWith("asc:") || it.startsWith("sort:") ||
+                            it in listOf("theme","hidden","startup","stageNotifications","dismissed","light","muted_types") }
+                            .forEach { edit.remove(it) }
+                        edit.apply()
+                        ui.theme = 0
+                        ui.hidden = false
+                        ui.light = false
+                        revision++
+                        ui.resumeMonitor()
+                        ui.runIo {
+                            catalog.setDuration(600000, preserveCurrent = true)
+                            ui.app.stageAlerts.update()
+                            withContext(Dispatchers.Main) {
+                                resetNotice = true
+                                ui.setting = "文件暂存区"
+                            }
+                        }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = Palette.Red)) { Text("恢复默认") } })
+                Button({ confirmingReset = true },Modifier.padding(16.dp).fillMaxWidth().heightIn(min=48.dp),colors=ButtonDefaults.buttonColors(containerColor=Palette.Red)){Text("恢复默认设置")}
             }
             "外观设置"->{
                 listOf("跟随系统","浅色","深色").forEachIndexed{i,s->
@@ -182,57 +211,11 @@ internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
                 Text("分类独立记忆视图。隐藏项目不会出现在最近文件或分类中。",Modifier.padding(vertical=16.dp),color=Palette.Muted,fontSize=14.sp)
             }
             "标签页设置"->listOf("恢复标签页，打开工作区","恢复上次标签页","仅打开工作区").forEachIndexed{i,s->ActionRow(if(p.getInt("startup",0)==i)Glyph.Check else Glyph.Grid,s){p.edit().putInt("startup",i).apply();ui.setting=""}}
-            "权限管理"->{
-                PermissionRows(ui,all,tree,notify)
-                ui.app.contentResolver.persistedUriPermissions.forEach{g->ActionRow(Glyph.Close,"撤销授权",Uri.decode(g.uri.toString())){
-                    ui.ask="撤销此文件夹的授权？" to {
-                        ui.runIo {
-                            val flags=Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                (if(g.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
-                            ui.app.contentResolver.releasePersistableUriPermission(g.uri,flags)
-                            ui.app.index.foreground()
-                        }
-                    }
-                }}
-            }
-            "下载监测"->{
-                toggle("下载监测","monitoring"){ui.monitoring=it;if(it)ui.resumeMonitor() else MonitorService.stop(context)}
-                Text(if(ui.roots.isEmpty())"待授权" else p.getString("monitor_error","").orEmpty(),color=Palette.Muted)
-                toggle("轻量监测（可能延迟或遗漏）","light",false){context.stopService(Intent(context,MonitorService::class.java));ui.resumeMonitor()}
-                ActionRow(Glyph.Notification,"通知渠道","可在系统中隐藏监测状态通知",onClick=notify)
-                ActionRow(Glyph.Notification,"监测状态通知","设置静默常驻通知的可见性"){
-                    val intent=Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName)
-                        .putExtra(Settings.EXTRA_CHANNEL_ID,MonitorService.MONITOR_CHANNEL)
-                    runCatching{context.startActivity(intent)}.onFailure{notify()}
-                }
-                ActionRow(Glyph.Add,"添加监测目录"){monitor(false)}
-                ActionRow(Glyph.Folder,"排除监测目录","仅影响下载通知，最近文件仍可查找"){monitor(true)}
-                val excluded=p.getStringSet("excluded",emptySet()).orEmpty()
-                excluded.forEach{id->
-                    ActionRow(Glyph.Close,shortPath(id),"已排除，点按恢复监测范围"){
-                        p.edit().putStringSet("excluded",excluded-id).apply()
-                        revision++
-                        ui.resumeMonitor()
-                    }
-                }
-                ui.monitorIds.forEach { id->
-                    val available by produceState<Boolean?>(null,id,ui.roots,revision){
-                        value=withContext(Dispatchers.IO){ui.app.repo.stat(id)?.isDirectory==true}
-                    }
-                    ActionRow(Glyph.Close,shortPath(id),if(available==false)"路径不存在或未授权，点按移除" else "点按移除此目录"){ui.monitorIds=ui.monitorIds-id;p.edit().putStringSet("monitor_ids",ui.monitorIds).apply();ui.resumeMonitor()}
-                    Choice("包含子目录",id !in p.getStringSet("shallow",emptySet()).orEmpty()){
-                        val shallow=p.getStringSet("shallow",emptySet()).orEmpty()
-                        p.edit().putStringSet("shallow",if(id in shallow)shallow-id else shallow+id).apply();revision++;ui.resumeMonitor()
-                    }
-                }
-                Section("通知类型")
-                (Discovery.categories+"其他").forEach {type->
-                    val muted=p.getStringSet("muted_types",emptySet()).orEmpty()
-                    ActionRow(if(type in muted)Glyph.Close else Glyph.Check,type){p.edit().putStringSet("muted_types",if(type in muted)muted-type else muted+type).apply();revision++;ui.resumeMonitor()}
-                }
-            }
+            "权限管理", "指定文件夹", "通知权限", "通知渠道" -> PermissionSettings(ui, all, tree, notify)
+            "下载监测" -> DownloadSettings(ui, all)
+            "通知类型" -> NotificationTypes(ui)
             "文件暂存区"->{
+                if (resetNotice) Text("当前暂存期不变，清空后新暂存的文件将使用 10 分钟有效期。", Modifier.padding(16.dp), color = Palette.Blue)
                 var duration by remember { mutableLongStateOf(catalog.duration) }
                 var choosing by rememberSaveable { mutableStateOf(false) }
                 ActionRow(Glyph.Recent, "暂存有效期", durationLabel(duration)) { choosing=true }

@@ -53,7 +53,7 @@ class NavTabsTest {
 
     @Test fun discardOnlyLegacyVisitAndDismissalFlags() {
         val retained = setOf("lastRecent", "lastWorkspace", "history", "queries", "tabs", "favorites",
-            "alias:file:///A", "monitor_ids", "stageNotifications", "edge", "height")
+            "alias:file:///A", "monitoring", "light", "muted_types", "stageNotifications", "edge", "height")
         val prior = retained + setOf("visits", "visited", "closedTip", "float")
         assertEquals(retained, prior - retiredNavigationKeys)
     }

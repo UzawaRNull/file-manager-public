@@ -5,8 +5,28 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Discover compatible editors only, so a missing handler can be explained before granting access. -->
     <queries>
+        <!-- Android 14+ filters MediaStore owner names by package visibility. Limit visibility
+             to the sources and conflicting local writers recognized in DownloadEvents. -->
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.chrome.beta" />
+        <package android:name="com.android.browser" />
+        <package android:name="org.mozilla.firefox" />
+        <package android:name="com.microsoft.emmx" />
+        <package android:name="com.tencent.mtt" />
+        <package android:name="com.UCMobile" />
+        <package android:name="com.sec.android.app.sbrowser" />
+        <package android:name="com.mi.globalbrowser" />
+        <package android:name="com.heytap.browser" />
+        <package android:name="cn.wps.moffice_eng" />
+        <package android:name="cn.wps.moffice" />
+        <package android:name="com.google.android.apps.nbu.files" />
+        <package android:name="com.android.documentsui" />
+        <package android:name="com.google.android.documentsui" />
+        <package android:name="com.android.fileexplorer" />
+        <!-- Discover compatible editors so a missing handler can be explained before granting access. -->
         <intent>
             <action android:name="android.intent.action.EDIT" />
             <data android:mimeType="*/*" />
@@ -29,7 +49,7 @@
         <provider android:name=".EditProvider" android:authorities="${applicationId}.edit"
             android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".MonitorService" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled monitoring of authorized local download folders with file location notifications" />
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled detection of accessible MediaStore downloads with file location notifications" />
         </service>
         <service android:name=".TaskService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".StageReceiver" android:exported="false" />

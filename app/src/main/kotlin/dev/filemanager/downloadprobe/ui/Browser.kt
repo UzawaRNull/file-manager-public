@@ -380,7 +380,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
                 Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){EmptyCard("空文件夹","")}
                 return@Column
             }
-            EmptyCard(if(ui.screen==Screen.SEARCH) (if(ui.searchEmpty)"输入文件名或选择筛选条件" else "没有匹配的文件或文件夹") else if(home&&ui.roots.isEmpty())"尚未授权" else if(queue)"暂存区是空的" else if(home)"还没有最近文件" else "暂无文件","")
+            EmptyCard(if(ui.screen==Screen.SEARCH) (if(ui.searchEmpty)"输入文件名或选择筛选条件" else "没有匹配的文件或文件夹") else if(home&&ui.roots.isEmpty())"尚未授权" else if(queue)"暂存区是空的" else if(home)"还没有最近文件" else "暂无文件",if(home&&ui.roots.isEmpty()) "授权后可浏览文件，下载识别取决于访问权限" else "")
             if(home && ui.roots.isEmpty()){
                 Primary("前往授权",Modifier.fillMaxWidth(),onClick=grant)
                 Secondary("仅授权指定文件夹",Modifier.fillMaxWidth(),onClick=tree)

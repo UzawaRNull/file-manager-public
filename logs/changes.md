@@ -35,3 +35,10 @@
 - 基线 3c7094333bf93cdf239ec0046a8ae07e7f0d9424。更新 README.md 和 logs/changes.md，保留本次构建的全部源码及配置。发布附件为 APK、SHA-256 和第三方声明。
 - REL-01、P-03、P-05、T-43、T-54 至 T-64。仓库检查、构建和 27 项 JVM 测试通过，Lint 0 错误、105 警告和 1 提示。默认构建输出未签名，另用 RC5 证书签名。v3、16 KiB 对齐、包名、版本码 8、API 31/36 及权限检查通过，未声明联网权限。APK SHA-256 为 2d6248b1617195102d862225c743260dc94eff393a70b3afe7067bfd6b14138f。
 - 专用模拟器隔离包从版本码 7 升至 8 后保留工作区样本，标识和离线用例通过。正式签名包的真机升级、数据保留、外置存储、下载监测和跨应用兼容性待验收。
+
+## CHG-20261227-01 · 2026-12-27 · FileDock 1.0.0-rc7 预发布
+
+- 基线 e4d5ecaa2348f8783ab89b68d3c90aa801187064。版本码 9，最低 API 31，目标 API 36。更新 app/build.gradle、AndroidManifest.xml、README.md、docs/testing/README.md、logs/changes.md。
+- 用主卷 MediaStore 增量事件替换下载目录扫描。核实来源、发布状态、文件版本和应用写入，避免普通编辑和不确定事件误报。保留独立的最近文件发现。变更包括 BootReceiver、DeliveryCatalog、Discovery、DownloadEvents、IndexObservers、MonitorMedia、MonitorService、TaskService、Browser、FileManagerApp、MonitorSettings、Settings、UiController。
+- 测试涉及 DownloadEventsTest、NavTabsTest、MonitorControlledDeviceTest、MonitorSettingsDeviceTest。REL-01、P-03、P-05、DL-01–08、PERM-01–03、T-09、T-20–22、T-43、T-65–70。仓库检查、构建和 35 项 JVM 测试通过，Lint 0 错误、96 警告和 1 提示。默认产物未签名，单独签名后 v3、与 RC6 同证书、16 KiB 对齐、身份和权限检查通过。APK SHA-256 为 b5a0e9e076f382fe7f9478ac4ca44a9faafa61cd1e26aa0db7de9cc4da881421。
+- 专用模拟器隔离包由 8 升至 9，保留工作区样本、模式、筛选、历史和暂存引用，冷启动复查、8 项导航与监测测试及 4 项离线测试通过。覆盖安装可能清除旧通知，真机升级、数据保留和各来源下载时效尚未完成验证。

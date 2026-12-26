@@ -56,8 +56,6 @@ import kotlinx.coroutines.launch
     val lifecycle=LocalLifecycleOwner.current
     var sheet by remember { mutableStateOf<String?>(null) }
 
-    var excludeMonitor by remember { mutableStateOf(false) }
-    var pickMonitor by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var confirmAction by remember { mutableStateOf<()->Unit>({}) }
     val tasks by app.operations.tasks.collectAsState()
@@ -70,6 +68,7 @@ import kotlinx.coroutines.launch
             try { context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
             catch (_:SecurityException) { context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             app.repo.addTree(uri)
+            withContext(Dispatchers.Main) { ui.readPermissions(); ui.resumeMonitor() }
             app.index.foreground()
         }
     }
@@ -190,7 +189,7 @@ import kotlinx.coroutines.launch
     DisposableEffect(lifecycle){
         val storage=context.getSystemService(android.os.storage.StorageManager::class.java)
         val volumes=object:android.os.storage.StorageManager.StorageVolumeCallback(){
-            override fun onStateChanged(volume:android.os.storage.StorageVolume){ui.storageChanged()}
+            override fun onStateChanged(volume:android.os.storage.StorageVolume){ui.storageChanged();ui.resumeMonitor()}
         }
         storage.registerStorageVolumeCallback(context.mainExecutor,volumes)
         val observer=LifecycleEventObserver{_,event->
@@ -307,7 +306,7 @@ import kotlinx.coroutines.launch
         ui.selecting -> "已选 ${ui.selected.size} 项"
         // Remove the animated label itself on tabbed routes, including behind overlays.
         ui.showsTabs -> null
-        ui.screen==Screen.SETTINGS -> ui.setting.ifEmpty{"设置"}
+        ui.screen==Screen.SETTINGS || ui.screen==Screen.STORAGE -> ui.setting.ifEmpty{"设置"}
         else->ui.screen.title
     }
     Palette.dark=when(ui.theme){1->false;2->true;else->isSystemInDarkTheme()}
@@ -415,7 +414,7 @@ import kotlinx.coroutines.launch
                 Box(Modifier.padding(insets).fillMaxSize().then(gesture).travel(route,ui.navigatingBack,ui.screen==Screen.PREVIEW)){
                     when(ui.screen){
                         Screen.SETUP->Welcome(ui,requestStorage,tree,notify)
-                        Screen.SETTINGS,Screen.STORAGE->Preferences(ui,requestStorage,tree,notify){excludeMonitor=it;pickMonitor=true}
+                        Screen.SETTINGS,Screen.STORAGE->Preferences(ui,requestStorage,tree,notify)
                         Screen.MISSING->InfoCard("无法打开原文件",ui.missingName+" · "+ui.missingReason,warning=true)
                         Screen.TRASH->TrashScreen(ui){entry,permanent->if(permanent)showConfirm("永久删除 1 项「${entry.name}」，共 ${fileSize(entry.size)}？此操作无法撤销。"){ui.submit(TaskKind.DELETE,listOf(entry.id))} else ui.submit(TaskKind.RESTORE,listOf(entry.id))}
                         Screen.TASKS->TasksScreen(ui,tasks.filter{it.status!=TaskStatus.COMPLETED})
@@ -458,18 +457,6 @@ import kotlinx.coroutines.launch
         }
         WorkspaceDialogs(ui,tree)
         ui.editing?.let { file -> EditorHost(ui,file){ui.editing=null;ui.refresh()} }
-        if(pickMonitor)DirectoryPicker(ui,if(excludeMonitor)"排除监测目录" else "选择下载监测目录",false,onDismiss={pickMonitor=false},onGrant=tree){id->
-            pickMonitor=false
-            if(app.repo.internal(id)){
-                val excluded=ui.prefs.getStringSet("excluded",emptySet()).orEmpty()
-                if(excludeMonitor)ui.prefs.edit().putStringSet("excluded",excluded+id).apply()
-                else {
-                    ui.monitorIds=ui.monitorIds+id
-                    ui.prefs.edit().putStringSet("monitor_ids",ui.monitorIds).putStringSet("excluded",excluded-id).apply()
-                }
-                ui.resumeMonitor()
-            }else ui.notice="仅支持内部存储"
-        }
         if(ui.lowSpace && ui.workspaceHome)AlertDialog(onDismissRequest={ui.lowSpace=false},
             title={Text("手机存储空间不足")},text={Text("回收站占用 ${fileSize(ui.trash.sumOf{it.size})}，可以查看并手动清理。")},
             confirmButton={TextButton({ui.lowSpace=false;ui.go(Screen.TRASH)}){Text("查看回收站")}},
