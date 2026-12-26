@@ -113,7 +113,7 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
     }
 
     private fun model(scenario: ActivityScenario<MainActivity>, restoredTabCount: Int = 2): FmUiViewModel {
-        rule.waitUntil(20_000) { tag("workspace-import").isDisplayed() }
+        rule.waitUntil(20_000) { tag("workspace-tab").isDisplayed() }
         lateinit var vm: FmUiViewModel
         scenario.onActivity { vm = ViewModelProvider(it)[FmUiViewModel::class.java] }
         rule.waitUntil(20_000) { vm.ui.tabs.size == restoredTabCount && !vm.ui.loading }
@@ -552,6 +552,76 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             click("取消")
             rule.onNodeWithText(second.name).performTouchInput { longClick() }
             rule.onNodeWithText("设置别名").assertDoesNotExist()
+        }
+    }
+
+    @Test fun workspaceBreadcrumbFollowsExactMovedDescendant() {
+        val folder=privateFolder()
+        val child=File(folder,"child-$mark").apply { check(mkdir()) }
+        val nested=File(child,"nested-$mark").apply { check(mkdir()) }
+        val renamed=File(folder,"renamed-$mark")
+        launch().use { scenario ->
+            val ui=model(scenario).ui
+            click(folder.name)
+            waitFor(child.name)
+            rule.onAllNodesWithText(folder.name).assertCountEquals(1)
+            check(ui.crumbs.map { it.id }==listOf(workspace.uri,folder.uri))
+            click(child.name)
+            waitFor(nested.name)
+            capture("child")
+            click(folder.name)
+            waitFor(child.name)
+            click(child.name)
+            waitFor(nested.name)
+            scenario.onActivity { ui.back() }
+            waitFor(child.name)
+            val entry=checkNotNull(app.repo.stat(nested.uri))
+            scenario.onActivity { ui.addTab(entry,true) }
+            rule.waitUntil(10_000) { ui.parent==nested.uri && !ui.loading }
+            val key=ui.active
+            scenario.onActivity {
+                ui.workspace()
+                ui.submit(TaskKind.RENAME_BATCH,listOf(child.uri),names=mapOf(child.uri to renamed.name))
+            }
+            val moved=File(renamed,nested.name)
+            rule.waitUntil(30_000) { ui.workspaceHome && ui.tabs.any { it.key==key && it.id==moved.uri } }
+            scenario.onActivity { ui.tab(ui.tabs.single { it.key==key }) }
+            waitFor(renamed.name)
+            check(ui.crumbs.map { it.id }==listOf(workspace.uri,folder.uri,renamed.uri,moved.uri))
+            rule.onNodeWithText(child.name).assertDoesNotExist()
+        }
+    }
+
+    @Test fun emptyImportFollowsFirstAndLastEntryAndNeverReplacesPaste() {
+        check(workspace.list()?.isEmpty() == true)
+        val source = File(first,"input-$mark.txt").apply { writeText(mark) }
+        launch().use { scenario ->
+            val ui = model(scenario).ui
+            waitFor("工作区为空")
+            tag("workspace-import").assertDoesNotExist()
+            rule.onNodeWithText("导入文件").assertIsDisplayed().performClick()
+            click("取消")
+            val folder = privateFolder()
+            scenario.onActivity { ui.refresh() }
+            waitFor(folder.name)
+            tag("workspace-import").assertIsDisplayed()
+            rule.onNodeWithText("导入文件").assertDoesNotExist()
+            click(folder.name)
+            waitFor("空文件夹")
+            tag("workspace-import").assertIsDisplayed()
+            rule.onNodeWithText("工作区为空").assertDoesNotExist()
+            scenario.onActivity { ui.back() }
+            waitFor(folder.name)
+            check(folder.delete())
+            val item = checkNotNull(app.repo.stat(source.uri))
+            scenario.onActivity { ui.copy(listOf(item)); ui.refresh() }
+            waitFor("工作区为空")
+            tag("paste-action").assertIsEnabled()
+            tag("workspace-import").assertDoesNotExist()
+            rule.onNodeWithText("导入文件").assertIsDisplayed()
+            scenario.recreate()
+            waitFor("工作区为空")
+            tag("paste-action").assertIsDisplayed()
         }
     }
 

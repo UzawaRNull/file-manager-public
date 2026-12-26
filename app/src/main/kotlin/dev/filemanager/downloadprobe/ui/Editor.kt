@@ -63,12 +63,14 @@ private fun LoadingEditor() {
 }
 
 @Composable
-private fun EditorDialog(title: String, detail: String, accept: String, cancel: String = "取消",
+private fun EditorDialog(title: String, detail: String, accept: String, cancel: String? = "取消",
                          onCancel: () -> Unit, onDismiss: () -> Unit = onCancel, onAccept: () -> Unit) {
     ActionDialog(onDismiss) {
         Text(title, fontSize = 20.sp, fontWeight = FontWeight.Medium)
         Text(detail, fontSize = 14.sp, lineHeight = 22.sp, color = Palette.Muted)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (cancel == null) {
+            Primary(accept, Modifier.align(Alignment.CenterHorizontally).widthIn(min = 142.dp), onClick = onAccept)
+        } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton(onCancel, Modifier.weight(1f)) { Text(cancel) }
             Primary(accept, Modifier.weight(1.2f), onClick = onAccept)
         }
@@ -230,7 +232,7 @@ private fun ExternalEditor(ui: UiController, file: FileEntry, model: EditorModel
         model.busy -> LoadingEditor()
         model.waitingForEditor -> Unit
         model.noHandler -> EditorDialog("未找到可用的应用", "此设备上没有支持编辑该格式的应用。原文件已保留。",
-            "知道了", onCancel = finish, onAccept = finish)
+            "知道了", cancel = null, onCancel = finish, onAccept = finish)
         saveCopy -> SaveCopy(ui, file, { saveCopy = false }) { saveCopy = false; model.saveExternal(it) }
         model.confirmExternalSave -> EditorDialog("保存对文件的修改？",
             model.error ?: "请确认是否将外部编辑的更改写入「${file.name}」。",

@@ -32,6 +32,7 @@ class BackgroundTaskDeviceTest : IsolatedDeviceTest() {
         val app = instrumentation.targetContext.applicationContext as FmApplication
         val settings = app.getSharedPreferences("settings", 0)
         val hadSetup = settings.contains("setup_done")
+        val originalMonitoring = settings.all["monitoring"] as? Boolean
         val originalSetup = settings.getBoolean("setup_done", false)
         val runId = UUID.randomUUID().toString()
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
@@ -60,7 +61,9 @@ class BackgroundTaskDeviceTest : IsolatedDeviceTest() {
                 file.seek(file.length() - tail.size); file.write(tail)
             }
             assertNotNull("All-files access must be granted by the test setup", app.repo.stat(Uri.fromFile(source).toString()))
-            settings.edit().putBoolean("setup_done", true).commit()
+            // Test the real copy service without leaving a download monitor watching the
+            // next test's 100-file discovery fixture (Android caps notifications per UID).
+            settings.edit().putBoolean("setup_done", true).putBoolean("monitoring", false).commit()
             scenario = ActivityScenario.launch(Intent(app, MainActivity::class.java).putExtra("open_tasks", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             scenario.onActivity { foregroundActivity = it }
             await(20_000, "Activity foreground") { foregroundActivity?.hasWindowFocus() == true }
@@ -111,6 +114,7 @@ class BackgroundTaskDeviceTest : IsolatedDeviceTest() {
             scenario?.close()
             val edit = settings.edit()
             if (hadSetup) edit.putBoolean("setup_done", originalSetup) else edit.remove("setup_done")
+            if (originalMonitoring == null) edit.remove("monitoring") else edit.putBoolean("monitoring", originalMonitoring)
             edit.commit()
             require(root.canonicalPath.startsWith(downloads.canonicalPath + File.separator))
             require(root.name == "FileManager-qa-background-$runId")

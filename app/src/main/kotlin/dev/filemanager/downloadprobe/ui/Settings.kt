@@ -18,7 +18,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +78,9 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
     onDrawWithContent{clipPath(path){this@onDrawWithContent.drawContent()}}
 }
 
+internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
+    if(storage || notifications || tree) "开始使用" else "暂不授权，开始使用"
+
 @Composable internal fun Welcome(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit) {
     var grants by rememberSaveable {mutableStateOf(false)}
     val scope=rememberCoroutineScope()
@@ -88,7 +90,10 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
     val texts=listOf("刚下载的文档、照片和录音都在这里。按时间和来源分组，展开就能看全。","打开多个标签页，在不同文件夹间复制和移动，保留原来的位置。","点通知进入文件目录，也可以直接暂存或分享。","实时监测会显示状态通知，可在系统通知渠道中隐藏。轻量监测可能延迟或遗漏。","从悬浮入口、通知或系统文件选择器访问暂存区。暂存只保存引用。")
     Column(Modifier.fillMaxSize().padding(horizontal=if(grants)0.dp else 24.dp,vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(!grants){
-            TextButton({grants=true},Modifier.align(Alignment.End)){Text("跳过")}
+            val lastPage=pager.currentPage==pager.pageCount-1
+            Box(Modifier.fillMaxWidth().height(48.dp),contentAlignment=Alignment.CenterEnd){
+                if(!lastPage)TextButton({grants=true}){Text("跳过")}
+            }
             HorizontalPager(pager,Modifier.weight(1f)){i->
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally){
                     Box(Modifier.size(264.dp,256.dp).offset(x=4.dp)){
@@ -101,7 +106,7 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
                 }
             }
             Row(Modifier.padding(bottom=32.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){repeat(5){i->val width by animateDpAsState(if(i==pager.currentPage)16.dp else 7.dp,Motion.time(),label="引导页码");Spacer(Modifier.size(width,7.dp).background(if(i==pager.currentPage)Palette.Blue else Palette.Line,RoundedCornerShape(4.dp)))}}
-            Primary(if(pager.currentPage==4)"开始设置" else "下一步",Modifier.fillMaxWidth().padding(bottom=4.dp)){
+            Primary(if(lastPage)"开始设置" else "下一步",Modifier.fillMaxWidth().padding(bottom=4.dp)){
                 val next=pager.currentPage+1
                 if(next==pager.pageCount)grants=true else if(!pager.isScrollInProgress)scope.launch{pager.animateScrollToPage(next,animationSpec=Motion.time(Motion.Standard))}
             }
@@ -112,16 +117,16 @@ private fun Modifier.artworkMask(page:Int)=drawWithCache {
                 Spacer(Modifier.height(32.dp))
                 PermissionRows(ui,all,tree,notify)
             }
-            Primary("开始使用",Modifier.padding(horizontal=20.dp).fillMaxWidth(),onClick=ui::finishSetup)
-            TextButton(ui::finishSetup,Modifier.padding(top=12.dp)){Text("暂时跳过")}
+            val label=setupAction(ui.allFilesGranted, ui.notificationsGranted, ui.roots.any { it.id.startsWith("content:") })
+            Primary(label,Modifier.padding(start=20.dp,end=20.dp,bottom=12.dp).fillMaxWidth(),onClick=ui::finishSetup)
         }
     }
 }
 @Composable private fun PermissionRows(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit){
-    ActionRow(Glyph.Folder,"所有文件访问权限",if(Environment.isExternalStorageManager())"已授权" else "浏览、搜索、整理和监测本地文件",onClick=all)
+    ActionRow(Glyph.Folder,"所有文件访问权限",if(ui.allFilesGranted)"已授权" else "浏览、搜索、整理和监测本地文件",onClick=all)
     ActionRow("\uE32A","仅授权指定文件夹","已授权 ${ui.roots.count{it.id.startsWith("content:")}} 个文件夹",onClick=tree)
     Section("通知")
-    ActionRow(Glyph.Notification,"允许通知",if(ui.app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())"已允许" else "接收下载完成、暂存和任务提醒",onClick=notify)
+    ActionRow(Glyph.Notification,"允许通知",if(ui.notificationsGranted)"已允许" else "接收下载完成、暂存和任务提醒",onClick=notify)
 }
 
 @Composable internal fun Preferences(ui:UiController,all:()->Unit,tree:()->Unit,notify:()->Unit,monitor:(Boolean)->Unit){

@@ -21,3 +21,11 @@
 - 应用更名为 FileDock。更新 app/src/main/ 下 AndroidManifest.xml、res/values/strings.xml、res/drawable/ic_app.xml、ic_launcher.xml、DeliveryDocumentsProvider、MonitorService、Browser 和 Settings。采用黄色文件夹和天空蓝停靠槽，放大桌面图案，保留应用内原尺寸。app/src/androidTest/ 下更新 NavDeviceTest 和 MonitorControlledDeviceTest。
 - BRAND-01、SET-01、DL-05、SEND-03、P-03、REL-01，T-09、T-43、T-54。离线构建和 24 项 JVM 测试通过，Lint 0 错误、105 条警告。默认 Release 生成未签名包，随后使用原证书单独签名。v3 签名、文件对齐、包名、版本和无联网权限检查通过。APK SHA-256 为 bf7d53936591064b140b653a845e04c2db40e05795d8ec05deee5d0b368b3bc4。
 - 专用模拟器隔离包从版本码 6 升至 7，工作区样本保留，标识测试和 4 项离线测试通过。真机安装、覆盖升级、数据保留、离线、下载监测、外置存储和跨应用兼容性仍待验收。
+
+## CHG-20261226-01 · 2026-12-26 · FileDock 1.0.0-rc6 候选源码
+
+- 基线 b8a750894794784a633cc896857c5de3d8942540。版本码 8，最低 API 31，目标 API 36。保留包名、权限和签名配置。待签名与发布。
+- 精简浏览位置、首次引导、权限、工作区和无应用提示。区分页面与文件菜单，刷新使用共享索引，保留分组与滚动位置。工作区目录变更后同步路径，原生通知组保留可展开的操作行。
+- 更新 app/build.gradle，应用中的 Browser、BrowserMenu、Components、FileManagerApp、Settings、Editor、OperationsUi、UiController、DiscoveryPages、PageRows、DeliveryCatalog、StageAlerts、IndexCoordinator、IndexScanner 和图标 fm_tasks_empty、fm_refresh。
+- 测试涉及 SetupTest、DiscoveryTest、BackgroundTaskDeviceTest、EditorUiDeviceTest、NavDeviceTest、PresentationDeviceTest、StageAlertsDeviceTest、WorkspaceUiDeviceTest。同步 scripts/test/Test-Visual.ps1、docs/testing/README.md、README.md 和 logs/changes.md。
+- REL-01、P-03、P-05、T-43、T-55 至 T-64。Release 离线检查中，仓库、构建、27 项 JVM、应用标识和无联网权限检查通过。未签名包通过 16 KiB 对齐检查，签名校验受阻，真机覆盖升级及数据保留未验收。

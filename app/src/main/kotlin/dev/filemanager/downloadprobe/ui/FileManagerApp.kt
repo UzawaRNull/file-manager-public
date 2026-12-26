@@ -5,6 +5,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import android.Manifest
 import android.content.Intent
 import android.content.Context
@@ -73,7 +74,7 @@ import kotlinx.coroutines.launch
         }
     }
 
-    val notifyPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ui.refresh()}
+    val notifyPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ui.readPermissions();ui.refresh()}
     val notify:()->Unit={
         if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -194,6 +195,7 @@ import kotlinx.coroutines.launch
         storage.registerStorageVolumeCallback(context.mainExecutor,volumes)
         val observer=LifecycleEventObserver{_,event->
             if(event==Lifecycle.Event.ON_RESUME){
+                ui.readPermissions()
                 if(ui.prefs.getBoolean("dismissed",false)){
                     ui.prefs.edit().remove("dismissed").apply()
                     ui.notice="可在设置中的文件暂存区关闭暂存通知"
@@ -279,7 +281,8 @@ import kotlinx.coroutines.launch
         }
     }
     @Composable fun EntryMenu(file:FileEntry){
-        var expanded by remember(file.id){mutableStateOf(false)}
+        // A refreshed/replaced row cannot inherit a popup or the action list of its predecessor.
+        var expanded by remember(ui.pageKey,file){mutableStateOf(false)}
         Box {
             GlyphButton(Glyph.More,"${file.name}的操作"){ui.actionFiles=listOf(file);expanded=true}
             DropdownMenu(expanded,{expanded=false},modifier=Modifier.width(228.dp),
@@ -288,7 +291,8 @@ import kotlinx.coroutines.launch
             }
         }
     }
-    val normal=ui.target==null && ui.screen in listOf(Screen.HOME,Screen.FOLDERS,Screen.CATEGORY)
+    var pageMenu by remember(ui.pageKey,ui.selecting,ui.target){mutableStateOf(false)}
+    val normal=ui.target==null && ui.showsTabs
     val picker=ui.screen==Screen.FOLDERS && ui.parent==null
     val selection=remember(ui.files, ui.selected) { ui.selection() }
     var now by remember {mutableLongStateOf(System.currentTimeMillis())}
@@ -301,9 +305,8 @@ import kotlinx.coroutines.launch
     }
     val title=when {
         ui.selecting -> "已选 ${ui.selected.size} 项"
-        ui.screen==Screen.CATEGORY -> ui.category
-        ui.workspaceHome -> "工作区"
-        ui.screen==Screen.FOLDERS -> ui.crumbs.lastOrNull()?.takeIf{it.id==ui.parent}?.name ?: if(ui.inWorkspace)"工作区" else "选择位置"
+        // Remove the animated label itself on tabbed routes, including behind overlays.
+        ui.showsTabs -> null
         ui.screen==Screen.SETTINGS -> ui.setting.ifEmpty{"设置"}
         else->ui.screen.title
     }
@@ -332,7 +335,10 @@ import kotlinx.coroutines.launch
     FmTheme {
         // Edge-to-edge insets must also paint behind transparent system bars.
         ModalNavigationDrawer(modifier=Modifier.fillMaxSize().background(Palette.Canvas),drawerContent={Drawer(ui){scope.launch{drawer.close()}}},drawerState=drawer,gesturesEnabled=drawer.isOpen || (normal && !ui.selecting && !busy)){
-            Scaffold(containerColor=Palette.Canvas,snackbarHost={SnackbarHost(snackbar)},modifier=Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
+            Scaffold(containerColor=Palette.Canvas,snackbarHost={SnackbarHost(snackbar)},modifier=Modifier.fillMaxSize().drawWithContent {
+                    drawContent()
+                    if(pageMenu && ui.screen==Screen.HOME) drawRect(Color(0xFF101929).copy(alpha=.44f))
+                }.safeDrawingPadding().imePadding(),
                 topBar={
                     if(ui.screen !in listOf(Screen.SETUP,Screen.PREVIEW,Screen.ARCHIVE) && (ui.screen!=Screen.SEARCH || ui.selecting)) {
                         // The theme itself is already animated. Only interpolate selection here
@@ -347,7 +353,8 @@ import kotlinx.coroutines.launch
                                 normal->GlyphButton("\uE5D2","侧栏"){scope.launch{drawer.open()}}
                                 !busy->GlyphButton(Glyph.Back,"返回"){ui.back()}
                             }
-                            Box(Modifier.weight(1f).padding(start=8.dp)){
+                            if(title==null) Spacer(Modifier.weight(1f))
+                            else Box(Modifier.weight(1f).padding(start=8.dp)){
                                 MovingLabel(title){Text(it,fontSize=21.sp,lineHeight=30.sp,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.MiddleEllipsis)}
                             }
                             if(ui.selecting){
@@ -357,11 +364,11 @@ import kotlinx.coroutines.launch
                                     TextButton({ui.requestImport(paste=true)},enabled=ui.canPaste,modifier=Modifier.testTag("paste-action")){
                                         Text("粘贴 (${ui.copied.size})",maxLines=1)
                                     }
-                                } else if(ui.inWorkspace){
+                                } else if(ui.inWorkspace && (!ui.workspaceHome || ui.files.isNotEmpty())){
                                     TextButton({ui.requestImport()},Modifier.testTag("workspace-import")){Text("导入")}
                                 }
                                 if(!picker)GlyphButton(Glyph.Search,"搜索文件"){ui.go(Screen.SEARCH)}
-                                BrowserMenu(ui){sheet=it}
+                                BrowserMenu(ui,pageMenu,{pageMenu=it}){sheet=it}
                             } else if(queue){
                                 if(ui.remaining>0)Text("%02d:%02d".format((ui.remaining-now).coerceAtLeast(0)/60000,(ui.remaining-now).coerceAtLeast(0)/1000%60),color=Palette.Blue)
                                 GlyphButton(Glyph.More,"暂存设置"){ui.go(Screen.SETTINGS);ui.setting="文件暂存区"}

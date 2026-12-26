@@ -77,6 +77,7 @@ class PresentationDeviceTest : IsolatedDeviceTest() {
                 rule.onNodeWithContentDescription("取消选择").performClick()
                 rule.onNodeWithContentDescription("新建标签页").performClick()
                 waitFor("选择位置")
+                rule.onAllNodesWithText("选择位置").assertCountEquals(1)
                 rule.onNodeWithText("最近位置").assertDoesNotExist()
                 rule.onNodeWithText("存储设备").assertIsDisplayed()
                 rule.onNodeWithText("手机存储").assertIsDisplayed()
@@ -100,6 +101,7 @@ class PresentationDeviceTest : IsolatedDeviceTest() {
                 rule.onNodeWithTag("recent-tab").assertDoesNotExist()
                 rule.onNodeWithContentDescription("关闭工作区").assertDoesNotExist()
                 rule.onNodeWithContentDescription("新建标签页").assertIsDisplayed()
+                rule.onAllNodesWithText("工作区").assertCountEquals(1)
                 screenshot("home")
                 rule.onNodeWithContentDescription("新建标签页").performClick()
                 rule.onNodeWithText("手机存储").performClick()
@@ -115,13 +117,23 @@ class PresentationDeviceTest : IsolatedDeviceTest() {
                 }
                 rule.onNodeWithTag("recent-tab").assertIsDisplayed()
                 rule.onNodeWithContentDescription("关闭最近文件").assertIsDisplayed()
+                rule.onAllNodes(hasText("最近文件") and hasAnyAncestor(hasTestTag("navigation-drawer")).not()).assertCountEquals(1)
+                rule.onNodeWithContentDescription("搜索文件").assertIsDisplayed()
                 screenshot("recent")
                 rule.onNodeWithContentDescription("侧栏").performClick()
                 rule.onNode(hasText("文档") and hasAnyAncestor(hasTestTag("navigation-drawer"))).performClick()
                 rule.waitUntil(20_000) {
                     vm.ui.screen == Screen.CATEGORY && vm.ui.files.any { it.id == Uri.fromFile(file).toString() }
                 }
+                rule.onAllNodes(hasText("文档") and hasAnyAncestor(hasTestTag("navigation-drawer")).not()).assertCountEquals(1)
                 screenshot("documents")
+                val inDrawer=hasAnyAncestor(hasTestTag("navigation-drawer"))
+                for (name in Discovery.categories.drop(1)) {
+                    rule.onNodeWithContentDescription("侧栏").performClick()
+                    rule.onNode(hasText(name) and inDrawer).performScrollTo().performClick()
+                    rule.waitUntil(10_000) { vm.ui.screen==Screen.CATEGORY && vm.ui.category==name }
+                    rule.onAllNodes(hasText(name) and inDrawer.not()).assertCountEquals(1)
+                }
             }
         } finally {
             restore(previous)
@@ -147,6 +159,32 @@ class PresentationDeviceTest : IsolatedDeviceTest() {
         }
     }
 
+    @Test fun lastPageRestoresSkipOnlyWhenSwipingBack() {
+        val previous = prefs.all
+        try {
+            prefs.edit().putBoolean("setup_done", false).commit()
+            launch().use {
+                repeat(4) {
+                    rule.onNodeWithText("跳过").assertIsDisplayed()
+                    rule.onNodeWithText("下一步").performClick()
+                    rule.waitForIdle()
+                }
+                rule.onNodeWithText("跳过").assertDoesNotExist()
+                screenshot("last")
+                // Keep the gesture inside the pager, outside Android's system Back edge.
+                rule.onRoot().performTouchInput { swipe(centerLeft + Offset(width*.15f,0f), centerRight - Offset(width*.15f,0f)) }
+                rule.waitUntil(10_000) { rule.onNodeWithText("跳过").isDisplayed() }
+                rule.onRoot().performTouchInput { swipe(centerRight - Offset(width*.15f,0f), centerLeft + Offset(width*.15f,0f)) }
+                rule.waitUntil(10_000) { rule.onNodeWithText("开始设置").isDisplayed() }
+                rule.onNodeWithText("跳过").assertDoesNotExist()
+                rule.onNodeWithText("开始设置").performClick()
+                rule.onNodeWithText("权限设置").assertIsDisplayed()
+            }
+        } finally {
+            restore(previous)
+        }
+    }
+
     @Test fun tourAndAccessRemainUsable() {
         val previous = prefs.all
         try {
@@ -159,11 +197,17 @@ class PresentationDeviceTest : IsolatedDeviceTest() {
                 // Wait for pager layout after a display override as well as animation idle.
                 rule.waitUntil(10_000) { rule.onNodeWithText("两个目录，来回切换").isDisplayed() }
                 rule.onNodeWithText("跳过").performClick()
-                rule.onNodeWithText("开始使用").assertIsDisplayed()
-                rule.onNodeWithText("暂时跳过").assertIsDisplayed()
+                val granted = Environment.isExternalStorageManager() ||
+                    app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() ||
+                    app.contentResolver.persistedUriPermissions.any { it.isReadPermission && android.provider.DocumentsContract.isTreeUri(it.uri) }
+                val label = if (granted) "开始使用" else "暂不授权，开始使用"
+                rule.onNodeWithText(label).assertIsDisplayed()
+                rule.onAllNodesWithText("开始使用", substring = true).assertCountEquals(1)
+                rule.onNodeWithText("暂时跳过").assertDoesNotExist()
                 screenshot("access")
-                rule.onNodeWithText("暂时跳过").performClick()
-                rule.waitUntil(20_000) { rule.onNodeWithTag("workspace-import").isDisplayed() }
+                rule.onNodeWithText(label).performClick()
+                rule.waitUntil(20_000) { rule.onNodeWithTag("workspace-tab").isDisplayed() }
+                check(prefs.getBoolean("setup_done", false))
                 rule.onNodeWithTag("workspace-tab").assertIsDisplayed()
                 rule.onNodeWithTag("recent-tab").assertDoesNotExist()
                 rule.onNodeWithTag("folder-tab-0").assertDoesNotExist()

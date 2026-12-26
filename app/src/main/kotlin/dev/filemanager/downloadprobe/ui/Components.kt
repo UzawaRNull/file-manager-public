@@ -211,10 +211,17 @@ internal object Glyph {
     }
 }
 @Composable internal fun EmptyCard(title:String,detail:String,code:String=Glyph.Folder) {
-    Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=32.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Palette.Pale),contentAlignment=Alignment.Center){Symbol(code,size=36)}
-        Text(title,fontSize=18.sp,fontWeight=FontWeight.Bold)
-        if(detail.isNotEmpty())Text(detail,color=Palette.Muted,fontSize=14.sp,lineHeight=22.sp)
+    val tasks=code==Glyph.Task
+    Column(Modifier.fillMaxWidth().padding(horizontal=if(tasks)8.dp else 20.dp,vertical=32.dp),
+        horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(tasks)14.dp else 10.dp)) {
+        Box(Modifier.size(72.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Palette.Pale),contentAlignment=Alignment.Center){
+            // Figma exports only the ink bounds inside the 36 dp symbol cell.
+            if(tasks) Icon(painterResource(R.drawable.fm_tasks_empty),null,Modifier.size(27.dp,30.dp),tint=Palette.Blue)
+            else Symbol(code,size=36)
+        }
+        Text(title,fontSize=18.sp,fontWeight=if(tasks)FontWeight.Medium else FontWeight.Bold)
+        if(detail.isNotEmpty())Text(detail,color=Palette.Muted,fontSize=14.sp,lineHeight=if(tasks)20.sp else 22.sp,
+            textAlign=if(tasks)TextAlign.Center else TextAlign.Unspecified)
     }
 }
 @Composable internal fun ActionRow(code:String,title:String,detail:String="",danger:Boolean=false,enabled:Boolean=true,onClick:()->Unit) {

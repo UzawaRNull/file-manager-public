@@ -5,18 +5,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-@Composable internal fun BrowserMenu(ui:UiController,showSheet:(String)->Unit) {
-    var expanded by remember(ui.pageKey){mutableStateOf(false)}
+@Composable internal fun BrowserMenu(ui:UiController,expanded:Boolean,setExpanded:(Boolean)->Unit,showSheet:(String)->Unit) {
     val dir=ui.crumbs.lastOrNull()?.takeIf{ui.screen==Screen.FOLDERS && it.id==ui.parent}
     Box {
-        GlyphButton(Glyph.More,"页面菜单"){expanded=true}
-        DropdownMenu(expanded,{expanded=false},modifier=Modifier.width(244.dp),
+        GlyphButton(Glyph.More,"页面菜单"){setExpanded(true)}
+        DropdownMenu(expanded,{setExpanded(false)},modifier=Modifier.width(244.dp),
+            offset=if(ui.screen==Screen.HOME) DpOffset((-8).dp,(-6).dp) else DpOffset.Zero,
             shape=RoundedCornerShape(16.dp),containerColor=Palette.Canvas){
             @Composable fun item(label:String,enabled:Boolean=true,run:()->Unit){
-                DropdownMenuItem(text={Text(label,fontSize=15.sp)},enabled=enabled,onClick={expanded=false;run()})
+                DropdownMenuItem(text={Text(label,fontSize=15.sp)},
+                    contentPadding=if(ui.screen==Screen.HOME) PaddingValues(horizontal=20.dp) else MenuDefaults.DropdownMenuItemContentPadding,
+                    enabled=enabled,onClick={setExpanded(false);run()})
             }
             if(ui.copied.isNotEmpty())item("取消复制"){ui.cancelCopy()}
             if(dir!=null){
@@ -35,7 +38,7 @@ import androidx.compose.ui.unit.sp
             if(dir!=null)DropdownMenuItem(
                 text={Text("显示隐藏文件",fontSize=15.sp)},
                 trailingIcon={Switch(ui.hidden,null)},
-                onClick={expanded=false;ui.changeHidden(!ui.hidden)}
+                onClick={setExpanded(false);ui.changeHidden(!ui.hidden)}
             )
             item("后台任务"){ui.go(Screen.TASKS)}
             if(!ui.inWorkspace){

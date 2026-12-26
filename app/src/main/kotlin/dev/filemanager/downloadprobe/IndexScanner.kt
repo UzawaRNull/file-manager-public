@@ -9,7 +9,8 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 
 internal data class IndexRequest(val scope: String, val ids: Set<String>, val moves: Map<String, String>,
-                                 val force: Boolean, val checkDirectories: Boolean, val generation: Long)
+                                 val force: Boolean, val checkDirectories: Boolean, val generation: Long,
+                                 val manual: Boolean = false)
 
 /** Confined to FileIndex's writer lock. Only successfully enumerated parents prove absence.
  * A failed or interrupted traversal can add metadata, but cannot sweep existing rows. */
@@ -145,7 +146,7 @@ internal class IndexScanner(private val app: FmApplication, private val db: Inde
             if (direct) {
                 for (path in changes.keys) touched[path] = localId(path)
                 val elapsed = SystemClock.elapsedRealtime()
-                if (cold || request.checkDirectories && elapsed - lastUnindexedCheck >= 300_000L) {
+                if (cold || request.manual || request.checkDirectories && elapsed - lastUnindexedCheck >= 300_000L) {
                     // Editing bytes need not change a directory timestamp. Files absent from
                     // MediaStore have no generation signal after a process death. Check their
                     // known paths after the persisted first batch, without re-walking the tree.

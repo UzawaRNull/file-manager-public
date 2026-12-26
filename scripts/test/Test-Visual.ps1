@@ -1,4 +1,5 @@
-param([int[]]$Widths=@(360,393,412), [double[]]$Fonts=@(1,1.3), [string]$Serial='emulator-5580',[switch]$NoMotion)
+param([int[]]$Widths=@(360,393,412), [double[]]$Fonts=@(1,1.3), [string]$Serial='emulator-5580',[switch]$NoMotion,
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$RunName)
 $AdbPath='adb'
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/common/Device.ps1"
@@ -52,7 +53,9 @@ try {
     foreach($width in $Widths){
         Invoke-Adb @('shell','wm','size',"$($width*2)x1600")
         foreach($font in $Fonts) {
-            $folder=Join-Path $PSScriptRoot "../../build/visual/$width-$font-$NoMotion"
+            $base=Join-Path $PSScriptRoot "../../build/visual"
+            if($RunName){$base=Join-Path $base $RunName}
+            $folder=Join-Path $base "$width-$font-$NoMotion"
             $null=New-Item -Path $folder -ItemType Directory -Force
             Invoke-Adb @('shell','settings','put','system','font_scale',"$font")
             Start-Sleep -Seconds 1

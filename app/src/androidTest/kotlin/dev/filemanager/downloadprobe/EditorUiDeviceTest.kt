@@ -15,6 +15,36 @@ import java.util.UUID
 class EditorUiDeviceTest : IsolatedDeviceTest() {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun noExternalHandlerOnlyAcknowledgesAndKeepsOriginal() {
+        val app = FmApplication.instance
+        val repo = app.repo
+        val file = repo.create(repo.workspaceRoot().id, "qa-${UUID.randomUUID()}.fdqa", "application/x-filedock-qa")
+        try {
+            repo.openWrite(file.id).use { it.write("keep".toByteArray()) }
+            rule.setContent {
+                val scope = rememberCoroutineScope()
+                val ui = remember { UiController(app, scope) }
+                var open by remember { mutableStateOf(true) }
+                FmTheme { if (open) EditorHost(ui,file) { open=false } }
+            }
+            rule.waitUntil(10_000) { rule.onNodeWithText("选择应用").isDisplayed() }
+            rule.onNodeWithText("取消").assertIsDisplayed()
+            rule.onNodeWithText("选择应用").performClick()
+            rule.waitUntil(15_000) { rule.onNodeWithText("未找到可用的应用").isDisplayed() }
+            rule.onNodeWithText("原文件已保留", substring=true).assertIsDisplayed()
+            rule.onNodeWithText("取消").assertDoesNotExist()
+            val button=rule.onNodeWithText("知道了").assertIsDisplayed()
+            val dialog=rule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
+            check(kotlin.math.abs(button.fetchSemanticsNode().boundsInRoot.center.x-dialog.center.x)<2f)
+            button.performClick()
+            rule.onNode(isDialog()).assertDoesNotExist()
+            check(repo.openRead(file.id).bufferedReader().use { it.readText() }=="keep")
+        } finally {
+            check(file.name.startsWith("qa-") && file.parentId==repo.workspaceId)
+            repo.delete(file.id)
+        }
+    }
+
     @Test fun editUndoRedoSaveAsThenDiscardKeepsOriginalAndEditedCopy() {
         val app = FmApplication.instance
         val repo = app.repo

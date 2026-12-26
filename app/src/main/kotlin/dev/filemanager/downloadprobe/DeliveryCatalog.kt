@@ -144,14 +144,21 @@ class DeliveryCatalog(private val context: Context, private val repo: FileReposi
         savePrepared()
     }
     // Update exact directory references only after the engine commits a move or deletion.
+    internal val workspaceMoves = java.util.concurrent.CopyOnWriteArraySet<(String, FileEntry) -> Unit>()
+
     private fun locationChange(old:String, replacement:String?) {
         val settings=context.getSharedPreferences("settings",Context.MODE_PRIVATE)
         val editor=settings.edit()
+        if (repo.isWorkspace(old) && replacement != null && repo.isWorkspace(replacement)) {
+            for (key in listOf("lastWorkspace","last")) {
+                if (settings.getString(key,null)==old) editor.putString(key,replacement)
+            }
+        }
         for(key in listOf("favorites","tabs")){
             val ids=settings.getString(key,"").orEmpty().lines()
             if(old !in ids)continue
             if(key=="favorites"){
-                if(replacement==null)continue
+                if(replacement==null || repo.isWorkspace(replacement))continue
                 settings.getString("alias:$old",null)?.let{editor.putString("alias:$replacement",it).remove("alias:$old")}
             }
             val next=ids.mapNotNull{if(it==old)replacement else it}
@@ -180,7 +187,14 @@ class DeliveryCatalog(private val context: Context, private val repo: FileReposi
     fun moved(oldId: String, newId: String) = synchronized(lock) {
         index.moved(oldId, newId)
         pins.remove(oldId)?.close()
-        locationChange(oldId,newId.takeIf(repo::internal))
+        // A verified private move may follow an existing private tab, never a public favorite.
+        val privateMove = repo.isWorkspace(oldId) && repo.isWorkspace(newId)
+        locationChange(oldId,newId.takeIf { privateMove || repo.internal(it) })
+        if (privateMove && oldId !in preparedMoves) {
+            repo.stat(newId)?.takeIf { it.isDirectory }?.let { folder ->
+                workspaceMoves.forEach { it(oldId,folder) }
+            }
+        }
         val previous = preparedMoves[oldId] ?: return@synchronized
         val newFile = file(newId)
         val newVersion = signature(newId)

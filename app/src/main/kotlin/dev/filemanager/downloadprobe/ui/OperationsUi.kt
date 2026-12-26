@@ -300,7 +300,12 @@ private fun dateSummary(from:Long?,until:Long?):String? {
 @Composable internal fun TasksScreen(ui:UiController,tasks:List<FileTask>) {
     var selected by remember{mutableStateOf<String?>(null)}
     LazyColumn(Modifier.testTag("task-list").fillMaxSize().padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=20.dp)) {
-        if(tasks.isEmpty())item{EmptyCard("暂无后台任务","复制、移动、压缩等操作的进度会显示在这里。",Glyph.Task)}
+        if(tasks.isEmpty())item{
+            // Place the empty state above mid-screen while allowing it to scroll on short windows.
+            Box(Modifier.fillParentMaxHeight(.8f).fillMaxWidth(),contentAlignment=Alignment.Center){
+                EmptyCard("暂无后台任务","复制、移动、压缩等操作的进度会显示在这里。",Glyph.Task)
+            }
+        }
         listOf("进行中" to setOf(TaskStatus.QUEUED,TaskStatus.RUNNING,TaskStatus.WAITING_CONFLICT),"需处理" to setOf(TaskStatus.FAILED,TaskStatus.PARTIAL,TaskStatus.INTERRUPTED),"已取消" to setOf(TaskStatus.CANCELLED)).forEach{(label,statuses)->
             val group=tasks.filter{it.status in statuses}
             if(group.isNotEmpty())item{Section(label,"${group.size} 项")}

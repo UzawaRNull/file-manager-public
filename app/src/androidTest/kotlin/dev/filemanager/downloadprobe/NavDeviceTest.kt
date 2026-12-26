@@ -233,6 +233,70 @@ class NavDeviceTest : IsolatedDeviceTest() {
         }
     }
 
+    @Test fun tasksReturnToRecentWithoutCreatingWork() {
+        launch().use { scenario ->
+            val ui=controller(scenario)
+            openRecent()
+            val key=ui.pageKey
+            val tasks=app.operations.tasks.value
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("后台任务").performClick()
+            rule.onNodeWithText("后台任务").assertIsDisplayed()
+            rule.onNodeWithContentDescription("页面菜单").assertDoesNotExist()
+            if(tasks.all { it.status==TaskStatus.COMPLETED }) {
+                rule.onNodeWithText("暂无后台任务").assertIsDisplayed()
+                rule.onNodeWithText("复制、移动、压缩等操作的进度会显示在这里。").assertIsDisplayed()
+            } else {
+                rule.onNodeWithText("暂无后台任务").assertDoesNotExist()
+                rule.onNodeWithTag("task-list").assertIsDisplayed()
+            }
+            rule.onNodeWithContentDescription("返回").performClick()
+            rule.onNodeWithTag("recent-tab").assertIsDisplayed()
+            check(ui.pageKey==key && tasks==app.operations.tasks.value)
+        }
+    }
+
+    @Test fun recentPageAndTwoRowMenusAreIndependent() {
+        val entries=listOf("one","two").map { File(left,"$it-$runId.txt").apply {
+            writeText(name)
+            check(setLastModified(System.currentTimeMillis()+120000))
+        } }
+        launch().use { scenario ->
+            val ui=controller(scenario)
+            openRecent()
+            app.index.changed(left.id)
+            rule.waitUntil(30_000) { entries.all { it.id in ui.page.byId } }
+            val tabs=ui.tabs
+            val active=ui.active
+            fun menu() = rule.onNodeWithContentDescription("页面菜单").performClick()
+            menu()
+            fun popup(label:String) = rule.onNode(hasText(label) and hasAnyAncestor(isPopup()))
+            val rows=listOf("后台任务","刷新","设置").map {
+                popup(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            }
+            check(rows.zipWithNext().all { it.first < it.second } && ui.actionFiles.isEmpty())
+            rule.onNodeWithText("分享").assertDoesNotExist()
+            InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            rule.waitUntil(10_000) { rule.onAllNodesWithText("刷新").fetchSemanticsNodes().isEmpty() }
+            menu()
+            popup("设置").performClick()
+            rule.onNodeWithText("外观设置").assertIsDisplayed()
+            rule.onNodeWithContentDescription("返回").performClick()
+            entries.forEach { file ->
+                rule.onNodeWithContentDescription("${file.name}的操作").performClick()
+                rule.onNodeWithText("打开文件目录").assertIsDisplayed()
+                rule.onNodeWithText("刷新").assertDoesNotExist()
+                check(ui.actionFiles.single().id==file.id)
+                rule.onNodeWithText("复制").performScrollTo().performClick()
+                rule.waitUntil(10_000) { ui.copied.singleOrNull()?.id==file.id }
+                menu()
+                rule.onNodeWithText("取消复制").performClick()
+            }
+            check(ui.tabs==tabs && ui.active==active && ui.screen==Screen.HOME)
+        }
+    }
+
     @Test fun selectWholeGroupAndKeepPositionUntilPendingChangesAreAccepted() {
         // A single controlled timestamp keeps the group together across minute/day boundaries.
         val stamp = System.currentTimeMillis() + 60_000
@@ -257,6 +321,35 @@ class NavDeviceTest : IsolatedDeviceTest() {
             rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(member.name))
             val position = checkNotNull(ui.positions[ui.pageKey]).firstVisibleItemIndex
             check(position > 0)
+            val before=ui.expanded.toMap()
+            val key=ui.pageKey
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            // Hold the real writer on the instrumentation thread so even a fast device
+            // can inspect the pending verification. Release it to run the actual scan.
+            val writer = FileIndex::class.java.getDeclaredField("writer").apply { isAccessible = true }
+            synchronized(checkNotNull(writer.get(app.index))) {
+                // Change metadata without changing the sort key. A no-op refresh would
+                // never exercise the first layout of a replacement snapshot.
+                val changed = File(checkNotNull(Uri.parse(member.id).path))
+                changed.appendText("!")
+                check(changed.setLastModified(stamp))
+                app.index.changed(member.id)
+                rule.onNodeWithText("刷新").performClick()
+                check(app.index.refreshing.value)
+                rule.onNodeWithContentDescription("正在刷新").assertIsDisplayed()
+                rule.onNodeWithText("刷新").assertDoesNotExist()
+                if (InstrumentationRegistry.getArguments().getString("visual") == "true") {
+                    val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+                    File(app.cacheDir, "qa-refresh.png").outputStream().use {
+                        check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+                    }
+                }
+            }
+            rule.waitUntil(30_000) { !app.index.refreshing.value }
+            rule.onNodeWithContentDescription("正在刷新").assertDoesNotExist()
+            rule.waitUntil(30_000) { ui.page.byId[member.id]?.size == member.size + 1 }
+            rule.onNodeWithText(member.name).assertIsDisplayed()
+            check(ui.pageKey==key && ui.expanded.toMap()==before && ui.positions[key]?.firstVisibleItemIndex==position)
             rule.onNodeWithTag("workspace-tab").performScrollTo().performClick()
             rule.onNodeWithTag("recent-tab").performScrollTo().performClick()
             rule.onNodeWithText(member.name).assertIsDisplayed().performTouchInput { longClick() }
@@ -279,8 +372,8 @@ class NavDeviceTest : IsolatedDeviceTest() {
                     check(next.id in ui.page.byId && ui.files.isNotEmpty())
                 }
             }
-            rule.waitUntil(30_000) { app.index.fullScans > scans && !app.index.state.value.loading && !app.index.refreshing.value }
-            check(app.index.fullScans == scans + 1)
+            rule.waitUntil(30_000) { !app.index.state.value.loading && !app.index.refreshing.value }
+            check(app.index.fullScans == scans)
             rule.onNodeWithText(next.name).assertIsDisplayed()
         }
     }

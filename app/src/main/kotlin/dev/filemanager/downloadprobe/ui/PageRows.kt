@@ -28,7 +28,8 @@ internal class GroupRows(
     groups: List<List<FileEntry>>,
     recent: Boolean,
     grid: Boolean,
-    expanded: Map<String, Boolean> = emptyMap()
+    expanded: Map<String, Boolean> = emptyMap(),
+    groupKeys: Map<String,String> = emptyMap()
 ) {
     val items = buildList<PageRow> {
         val today = LocalDate.now()
@@ -41,7 +42,7 @@ internal class GroupRows(
                 if (last != date) add(PageRow.Period(date))
                 last = date
             }
-            val id = if (recent) first.id else first.parentId.orEmpty()
+            val id = if (recent) groupKeys[first.id] ?: first.id else first.parentId.orEmpty()
             val open = expanded[id] ?: (group.size <= limit)
             val header = PageRow.Header(group, id, open)
             add(header)

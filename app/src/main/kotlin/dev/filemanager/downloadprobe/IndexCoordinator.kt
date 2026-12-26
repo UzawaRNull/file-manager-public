@@ -85,7 +85,7 @@ internal class FileIndex(private val app: FmApplication) {
     }
 
     @Synchronized fun refresh() {
-        if (manual || fullRequested || state.value.loading) return
+        if (verifying.value || fullRequested || state.value.loading) return
         manual = true
         verifying.value = true
         events.trySend(Unit)
@@ -124,7 +124,11 @@ internal class FileIndex(private val app: FmApplication) {
         synchronized(this) {
             generation = checkScope()
             grant = state.value.scope
-            request = IndexRequest(grant, pending.toSet(), moves.toMap(), manual || overflow, resume || picker, generation)
+            // On a healthy local index, reconcile MediaStore and changed directories first.
+            // SAF has no reliable directory clock, and failed scans need an explicit retry.
+            val force = overflow || manual && (grant != "primary" || state.value.error != null)
+            request = IndexRequest(grant, pending.toSet(), moves.toMap(), force,
+                resume || picker || manual, generation, manual)
             pending.clear()
             moves.clear()
             manual = false

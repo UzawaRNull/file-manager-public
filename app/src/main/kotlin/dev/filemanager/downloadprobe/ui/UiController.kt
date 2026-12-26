@@ -29,8 +29,11 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     }
     var screen by mutableStateOf(if (prefs.getBoolean("setup_done", false)) Screen.FOLDERS else Screen.SETUP)
     var parent by mutableStateOf(if (screen == Screen.FOLDERS) app.repo.workspaceId else null)
+    val showsTabs get() = screen == Screen.HOME || screen == Screen.CATEGORY || screen == Screen.FOLDERS
     val inWorkspace get() = screen == Screen.FOLDERS && app.repo.isWorkspace(parent)
     val workspaceHome get() = inWorkspace && parent == app.repo.workspaceId && active == null
+    val emptyWorkspaceHome get() = workspaceHome && !selecting && target == null &&
+        !loading && error == null && files.isEmpty()
     var editing by mutableStateOf<FileEntry?>(null)
     var copied by mutableStateOf<List<FileEntry>>(emptyList())
         private set
@@ -41,6 +44,22 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     var exported by mutableStateOf<FileEntry?>(null)
     var workspaceLocation = app.repo.workspaceId
     private var activeClipboardJob: Job? = null
+
+    // The engine reports each descendant by its exact old identity after committing the move.
+    // Resolve live routes on the UI scope. Never infer a destination from matching basenames.
+    private fun followWorkspaceMove(old:String, folder:FileEntry) {
+        if (workspaceLocation == old) workspaceLocation = folder.id
+        if (tabs.any { it.id == old }) tabs = tabs.map { if(it.id==old) it.copy(file=folder) else it }
+        paths.values.forEach { path -> path.replaceAll { if(it.id==old) folder else it } }
+        fun Route.updated() = if(parent==old) copy(parent=folder.id) else this
+        history.replaceAll { it.updated() }
+        returnRoute = returnRoute?.updated()
+        targetRoute = targetRoute?.updated()
+        if(parent==old) {
+            parent=folder.id
+            refresh()
+        }
+    }
 
     fun workspace(root: Boolean = true) {
         if (target != null && !canUseWorkspaceTarget()) return
@@ -131,6 +150,18 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     var focus by mutableStateOf<FileEntry?>(null)
     var actionFiles by mutableStateOf<List<FileEntry>>(emptyList())
     var files by mutableStateOf<List<FileEntry>>(emptyList(), referentialEqualityPolicy())
+    var allFilesGranted by mutableStateOf(android.os.Environment.isExternalStorageManager())
+        private set
+    var notificationsGranted by mutableStateOf(notificationsAllowed())
+        private set
+    private fun notificationsAllowed() =
+        app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+
+    // Returning from system settings need not change the root list (notably notification access).
+    fun readPermissions() {
+        allFilesGranted = android.os.Environment.isExternalStorageManager()
+        notificationsGranted = notificationsAllowed()
+    }
     var roots by mutableStateOf<List<FileEntry>>(emptyList())
     var tabs by mutableStateOf<List<Tab>>(emptyList())
     var navigatingBack by mutableStateOf(false)
@@ -145,7 +176,7 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     var trash by mutableStateOf<List<TrashEntry>>(emptyList())
     var selecting by mutableStateOf(false)
     var selected by mutableStateOf<Set<String>>(emptySet())
-    var loading by mutableStateOf(false)
+    var loading by mutableStateOf(screen == Screen.FOLDERS)
     var error by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
     var watchedTask by mutableStateOf<String?>(null)
@@ -489,6 +520,9 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     val pendingFiles get() = pending?.files
 
     init {
+        val moved:(String,FileEntry)->Unit = { old,folder -> scope.launch { followWorkspaceMove(old,folder) } }
+        app.catalog.workspaceMoves.add(moved)
+        scope.coroutineContext[Job]?.invokeOnCompletion { app.catalog.workspaceMoves.remove(moved) }
         scope.launch {
             pages.observe(app.index.state) { revoked ->
                 counts = pages.snapshot.counts
@@ -508,6 +542,7 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         highlight = null
         error = null
         page = DiscoveryPage.Empty
+        crumbs = emptyList()
         if (!indexed) files = emptyList()
     }
 
@@ -547,7 +582,8 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     fun verifyFiles() {
         if (!indexed) return refresh()
         if (selecting) return
-        acceptPending()
+        // Only the explicit new-files banner scrolls to the top. Lazy rows keep their file keys.
+        if (pending != null) showIndex(force = true)
         app.index.refresh()
     }
 
@@ -612,7 +648,15 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
                     val rr = app.repo.roots().map { displayRoot(app,it) }
                     if(screen==Screen.SEARCH && localSearch && parent!=null && app.repo.stat(parent!!)==null)throw java.io.FileNotFoundException("搜索文件夹不存在或权限已改变")
                     val cc = mutableListOf<FileEntry>(); var id = parent
-                    while(id != null && cc.size < 30) { val item = app.repo.stat(id) ?: break; if(cc.any { it.id == item.id }) break; cc.add(0,rr.firstOrNull { it.id==item.id } ?: item); if(rr.any { it.id == item.id }) break; id = item.parentId }
+                    val seen = hashSetOf<String>()
+                    while(id != null && seen.add(id)) {
+                        val item = app.repo.stat(id) ?: break
+                        val root = rr.firstOrNull { it.id == item.id }
+                        cc.add(root ?: item)
+                        if(root != null || item.id == app.repo.workspaceId) break
+                        id = item.parentId
+                    }
+                    cc.reverse()
                     val dd=app.catalog.queue()
                     val tt=app.operations.trash()
                     val children=if(screen==Screen.TRASH && trashTrail.isNotEmpty())app.operations.trashChildren(trashTrail.last().id) else tt

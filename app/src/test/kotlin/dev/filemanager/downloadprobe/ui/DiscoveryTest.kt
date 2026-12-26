@@ -32,6 +32,28 @@ class DiscoveryTest {
         assertEquals(listOf(2, 1), DiscoveryPage(rows).groups.map { it.size })
         assertEquals(listOf(3), DiscoveryPage(rows, true).groups.map { it.size })
     }
+    @Test fun expandedModuleFollowsNewHeadButNotAnotherModuleFromSameFolder() {
+        val entries = (10 downTo 1).map { sample("$it.pdf", it.toLong()) }
+        val page = DiscoveryPage(entries, true)
+        val updated = DiscoveryPage(listOf(sample("other", 400000),sample("fresh", 11)) + entries, true, page)
+        val headers = updated.rows(false, mapOf(entries.first().id to true)).items.filterIsInstance<PageRow.Header>()
+        assertEquals(2, headers.size)
+        assertEquals(entries.first().id, headers.last().id)
+        assertTrue(headers.last().open)
+        assertNotEquals(headers.first().id, headers.last().id)
+    }
+
+    @Test fun refreshPublishesExpandedRowsBeforeTheFirstLayout() {
+        val files = (30 downTo 1).map { sample("$it.txt", it.toLong()) }
+        val open = mapOf(files.first().id to true)
+        val original = DiscoveryPage(files, true)
+        val before = original.rows(false, open)
+        val after = DiscoveryPage(files.map { it.copy(size = it.size + 1) }, true, original, open, false)
+        assertEquals(open, after.expansion)
+        assertEquals(before.items.map { it.key }, checkNotNull(after.layout).items.map { it.key })
+        assertEquals(30, after.layout!!.items.filterIsInstance<PageRow.Files>().size)
+    }
+
     @Test fun cacheBoundaries() {
         val gb=1024L*1024*1024
         val mb=1024L*1024

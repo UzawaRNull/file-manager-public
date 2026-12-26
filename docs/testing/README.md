@@ -42,7 +42,10 @@ $env:JAVA_HOME = Split-Path (Split-Path (Get-Command java.exe).Source)
 ```powershell
 ./scripts/test/Test-Visual.ps1 -Serial emulator-5580
 ./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -Widths 360 -Fonts 1 -NoMotion
+./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -RunName rc6
 ```
+
+指定新的 `-RunName` 可在 build/visual 下另建目录保存截图，保留以往的结果。
 
 脚本运行 PresentationDeviceTest，覆盖实际目录、暂存引用、引导与权限、只读压缩包、标签、配置重建、选择和主题。测试文件位于本轮独立目录。默认宽度 360、393、412 dp，窗口高 800 dp，密度 320 dpi，字号 100% 和 130%。输出在 build/visual 下按宽度、字号和关闭动画开关分组，包含 visual.txt、应用窗口截图和 samples.json。只将本轮测试通过的截图用于比较。采样检查明暗背景、选择色块高度与禁用动画的终态，不能证明所有像素一致。
 

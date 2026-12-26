@@ -11,7 +11,10 @@ import java.time.ZoneId
 /** Prepared once per snapshot, never on a tab change or scroll. Each page shares the index entries. */
 internal class DiscoveryPage(
     val files: List<FileEntry> = emptyList(),
-    val recent: Boolean = false
+    val recent: Boolean = false,
+    previous: DiscoveryPage? = null,
+    initialExpansion: Map<String, Boolean> = emptyMap(),
+    initialGrid: Boolean = false
 ) {
     val groups = if (recent) modules(files) else files.groupBy { it.parentId }.values.toList()
     val ambiguous = groups.map { it.first().parentId }.distinct()
@@ -19,12 +22,35 @@ internal class DiscoveryPage(
         .eachCount().filterValues { it > 1 }.keys
     val byId = files.associateBy { it.id }
     val order = files.withIndex().associate { it.value.id to it.index }
-    val defaults = GroupRows(groups, recent, false)
+    // A new download can prepend to an expanded module. Inherit its key by shared
+    // membership, never by source alone (one source can occur many times a day).
+    private val groupKeys: Map<String,String> = if (!recent || previous == null) emptyMap() else buildMap {
+        val prior = HashMap<String, String>()
+        for (group in previous.groups) {
+            val head = group.first().id
+            val key = previous.groupKeys[head] ?: head
+            for (file in group) prior[file.id] = key
+        }
+        val claimed = HashSet<String>()
+        for (group in groups) {
+            val head = group.first().id
+            val inherited = group.firstNotNullOfOrNull { prior[it.id]?.takeUnless(claimed::contains) }
+            var key = inherited ?: head
+            // Repeated splits can leave the previous head key on another live module.
+            var split = 0
+            while (!claimed.add(key)) key = "split:${++split}:$head"
+            if (key != head) put(head, key)
+        }
+    }
+    fun rows(grid:Boolean, expanded:Map<String,Boolean>) = GroupRows(groups, recent, grid, expanded, groupKeys)
+    val defaults = rows(false, emptyMap())
     val gridDefaults = if (recent) defaults else GroupRows(groups, false, true)
     // One alternate layout per live page retains expansion on a hot return.
-    var layout: GroupRows? = null
-    var expansion: Map<String, Boolean> = emptyMap()
-    var grid = false
+    // A single frame of collapsed rows clamps LazyListState to a shorter list.
+    // Prepare the open groups on the worker before publishing a replacement snapshot.
+    var layout: GroupRows? = if (initialExpansion.isEmpty()) null else rows(initialGrid, initialExpansion)
+    var expansion: Map<String, Boolean> = initialExpansion
+    var grid = initialGrid
 
     fun selection(ids: Set<String>) = ids.mapNotNull(byId::get).sortedBy { order[it.id] }
 
@@ -56,8 +82,11 @@ internal class DiscoveryPages {
             }
             val currentZone = ZoneId.systemDefault()
             if (next.files !== snapshot.files || currentZone != zone) {
+                // Capture the immutable expansion map and its layout mode on the UI thread.
+                val expansion = recent.expansion
+                val grid = recent.grid
                 val prepared = withContext(Dispatchers.Default) {
-                    DiscoveryPage(next.files, recent = true) to
+                    DiscoveryPage(next.files, true, recent, expansion, grid) to
                         next.categories.mapValues { DiscoveryPage(it.value) }
                 }
                 if (state.value !== next) return@collectLatest

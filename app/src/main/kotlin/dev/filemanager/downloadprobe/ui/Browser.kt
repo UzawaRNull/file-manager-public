@@ -247,7 +247,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
             if (expanded.isEmpty()) value = base
             else if (cached == null) {
                 val rows = withContext(Dispatchers.Default) {
-                    GroupRows(page.groups, page.recent, gridMode, expanded)
+                    page.rows(gridMode, expanded)
                 }
                 page.layout = rows
                 page.expansion = expanded
@@ -275,7 +275,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
         }
     }
     Column {
-        if(home||category||folder)Tabs(ui)
+        if(ui.showsTabs)Tabs(ui)
         if(folder && ui.parent!=null && ui.parent!=ui.app.repo.workspaceId)Breadcrumb(ui.crumbs){id->ui.crumbs.firstOrNull{it.id==id}?.let(ui::folder) ?: ui.go(Screen.FOLDERS,null)}
         if(folder && ui.parent==null){
             LazyColumn(Modifier.fillMaxSize()){
@@ -367,7 +367,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
         if(ui.loading && ui.files.isEmpty())LinearProgressIndicator(Modifier.fillMaxWidth())
         if(ui.error!=null)ActionRow(Glyph.Restore,"重试",ui.error.orEmpty()){ui.verifyFiles()}
         if(!ui.loading && ui.error==null && ui.files.isEmpty() && (!queue||ui.slots.isEmpty())){
-            if(ui.workspaceHome && !ui.selecting && ui.target==null){
+            if(ui.emptyWorkspaceHome){
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                     horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
                     EmptyCard("工作区为空","")
@@ -387,7 +387,21 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
             }
         }
         val refreshing by ui.app.index.refreshing.collectAsState()
-        androidx.compose.material3.pulltorefresh.PullToRefreshBox(if (ui.indexed) refreshing else ui.loading && ui.files.isNotEmpty(),{if(!ui.selecting)ui.verifyFiles()}){
+        val pulling=androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+        val busy=if(ui.indexed) refreshing else ui.loading && ui.files.isNotEmpty()
+        androidx.compose.material3.pulltorefresh.PullToRefreshBox(busy,{if(!ui.selecting)ui.verifyFiles()},
+            state=pulling,indicator={
+                if(home && busy){
+                    Surface(Modifier.align(Alignment.TopCenter).padding(top=6.dp).size(48.dp),
+                        shape=androidx.compose.foundation.shape.CircleShape,color=Palette.Canvas,shadowElevation=4.dp){
+                        Box(contentAlignment=Alignment.Center){
+                            Icon(androidx.compose.ui.res.painterResource(R.drawable.fm_refresh),"正在刷新",
+                                Modifier.size(16.dp),tint=Palette.Blue)
+                        }
+                    }
+                }else androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                    state=pulling,isRefreshing=busy,modifier=Modifier.align(Alignment.TopCenter))
+            }){
             val route=ui.pageKey
             SharedTransitionLayout(Modifier.fillMaxSize().travel(route,ui.navigatingBack)){
                 val shared=this
