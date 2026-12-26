@@ -29,3 +29,9 @@
 - 更新 app/build.gradle，应用中的 Browser、BrowserMenu、Components、FileManagerApp、Settings、Editor、OperationsUi、UiController、DiscoveryPages、PageRows、DeliveryCatalog、StageAlerts、IndexCoordinator、IndexScanner 和图标 fm_tasks_empty、fm_refresh。
 - 测试涉及 SetupTest、DiscoveryTest、BackgroundTaskDeviceTest、EditorUiDeviceTest、NavDeviceTest、PresentationDeviceTest、StageAlertsDeviceTest、WorkspaceUiDeviceTest。同步 scripts/test/Test-Visual.ps1、docs/testing/README.md、README.md 和 logs/changes.md。
 - REL-01、P-03、P-05、T-43、T-55 至 T-64。Release 离线检查中，仓库、构建、27 项 JVM、应用标识和无联网权限检查通过。未签名包通过 16 KiB 对齐检查，签名校验受阻，真机覆盖升级及数据保留未验收。
+
+## CHG-20261226-03 · 2026-12-26 · FileDock 1.0.0-rc6 签名预发布
+
+- 基线 3c7094333bf93cdf239ec0046a8ae07e7f0d9424。更新 README.md 和 logs/changes.md，保留本次构建的全部源码及配置。发布附件为 APK、SHA-256 和第三方声明。
+- REL-01、P-03、P-05、T-43、T-54 至 T-64。仓库检查、构建和 27 项 JVM 测试通过，Lint 0 错误、105 警告和 1 提示。默认构建输出未签名，另用 RC5 证书签名。v3、16 KiB 对齐、包名、版本码 8、API 31/36 及权限检查通过，未声明联网权限。APK SHA-256 为 2d6248b1617195102d862225c743260dc94eff393a70b3afe7067bfd6b14138f。
+- 专用模拟器隔离包从版本码 7 升至 8 后保留工作区样本，标识和离线用例通过。正式签名包的真机升级、数据保留、外置存储、下载监测和跨应用兼容性待验收。
