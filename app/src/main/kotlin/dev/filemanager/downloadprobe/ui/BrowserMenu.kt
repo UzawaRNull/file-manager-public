@@ -11,18 +11,19 @@ import androidx.compose.ui.unit.sp
 
 @Composable internal fun BrowserMenu(ui:UiController,expanded:Boolean,setExpanded:(Boolean)->Unit,showSheet:(String)->Unit) {
     val dir=ui.crumbs.lastOrNull()?.takeIf{ui.screen==Screen.FOLDERS && it.id==ui.parent}
+    val insetMenu = ui.screen == Screen.HOME || (dir != null && ui.copied.isNotEmpty())
     Box {
         GlyphButton(Glyph.More,"页面菜单"){setExpanded(true)}
         DropdownMenu(expanded,{setExpanded(false)},modifier=Modifier.width(244.dp),
-            offset=if(ui.screen==Screen.HOME) DpOffset((-8).dp,(-6).dp) else DpOffset.Zero,
+            offset=if(insetMenu) DpOffset((-8).dp,(-6).dp) else DpOffset.Zero,
             shape=RoundedCornerShape(16.dp),containerColor=Palette.Canvas){
             @Composable fun item(label:String,enabled:Boolean=true,run:()->Unit){
                 DropdownMenuItem(text={Text(label,fontSize=15.sp)},
-                    contentPadding=if(ui.screen==Screen.HOME) PaddingValues(horizontal=20.dp) else MenuDefaults.DropdownMenuItemContentPadding,
+                    contentPadding=if(insetMenu) PaddingValues(horizontal=20.dp) else MenuDefaults.DropdownMenuItemContentPadding,
                     enabled=enabled,onClick={setExpanded(false);run()})
             }
-            if(ui.copied.isNotEmpty())item("取消复制"){ui.cancelCopy()}
             if(dir!=null){
+                item("粘贴",ui.canPaste){ui.requestImport(paste=true)}
                 item("新建文件夹",dir.canWrite){showSheet("newFolder")}
                 item("新建空文件",dir.canWrite){showSheet("newText")}
                 item("多选"){ui.selecting=true}
@@ -34,7 +35,6 @@ import androidx.compose.ui.unit.sp
                 ui.grid=!ui.grid
                 ui.prefs.edit().putBoolean(if(ui.screen==Screen.CATEGORY)"grid:${ui.category}" else "grid",ui.grid).apply()
             }
-            if(dir!=null)item("粘贴",ui.canPaste){ui.requestImport(paste=true)}
             if(dir!=null)DropdownMenuItem(
                 text={Text("显示隐藏文件",fontSize=15.sp)},
                 trailingIcon={Switch(ui.hidden,null)},

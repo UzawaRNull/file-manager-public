@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Root
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -140,6 +141,268 @@ class NavDeviceTest : IsolatedDeviceTest() {
         rule.waitUntil(20_000) { rule.onAllNodes(choice).fetchSemanticsNodes().size == 1 }
         rule.onNode(choice).performScrollTo().performClick()
         rule.waitUntil(20_000) { rule.onNodeWithContentDescription("关闭${folder.name}").isDisplayed() }
+    }
+
+    private fun capture(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("tabsVisual") != "true") return
+        val frame = rule.onRoot().captureToImage().asAndroidBitmap()
+        File(app.cacheDir, "qa-tabs-$name.png").outputStream().use {
+            check(frame.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
+    @Test fun pickerDrawerAndSystemBackKeepSeparateHistoriesEvenAtTheSameRoot() {
+        launch().use { scenario ->
+            val ui = controller(scenario)
+            val storage = Environment.getExternalStorageDirectory()
+            val downloads = checkNotNull(root.parentFile)
+            fun at(key: String?, dir: File?) {
+                rule.waitUntil(15_000) {
+                    ui.active == key && ui.screen == Screen.FOLDERS && !ui.loading &&
+                        (if (key == null) ui.workspaceHome else ui.parent == dir?.id)
+                }
+                rule.waitForIdle()
+            }
+            fun back(key: String?, dir: File?) {
+                androidx.test.espresso.Espresso.pressBack()
+                at(key, dir)
+            }
+            fun chooseRoot(key: String) {
+                rule.onNode(hasAnyAncestor(hasTestTag("transfer-${storage.id}")) and hasClickAction())
+                    .performScrollTo().performClick()
+                at(key, storage)
+            }
+            fun append(): String {
+                rule.onNodeWithContentDescription("新建标签页").performClick()
+                val key = checkNotNull(ui.active)
+                at(key, null)
+                return key
+            }
+            val a = append()
+            for (mode in 1..2) {
+                scenario.onActivity { ui.theme = mode }
+                rule.onNodeWithContentDescription("返回").assertDoesNotExist()
+                capture("picker-$mode")
+                rule.onNodeWithContentDescription("侧栏").performClick()
+                rule.onNodeWithText("FileDock").assertIsDisplayed()
+                rule.onNodeWithTag("drawer-recent").assertIsDisplayed()
+                capture("drawer-$mode")
+                if (mode == 1) rule.onRoot().performTouchInput { click(Offset(width - 12f, center.y)) }
+                else androidx.test.espresso.Espresso.pressBack()
+                rule.onNodeWithTag("drawer-recent").assertIsNotDisplayed()
+                at(a, null)
+                rule.onNodeWithText("存储设备").assertIsDisplayed()
+            }
+            chooseRoot(a)
+            val b = append()
+            chooseRoot(b)
+            check(a != b && ui.tabs.map { it.id } == listOf(storage.id, storage.id))
+            capture("duplicate")
+            for (dir in listOf(downloads, root, left)) {
+                rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(dir.name))
+                rule.onNode(hasText(dir.name) and hasAnyAncestor(hasScrollToIndexAction())).performClick()
+                at(b, dir)
+            }
+            scenario.recreate()
+            rule.onNodeWithTag("folder-tab-0").performScrollTo().performClick()
+            at(a, storage)
+            back(a, null)
+            rule.onNodeWithText("存储设备").assertIsDisplayed()
+            check(ui.tabs.last().id == left.id)
+            back(null, null)
+            capture("retained")
+            rule.onNodeWithTag("folder-tab-1").performScrollTo().performClick()
+            at(b, left)
+            for (dir in listOf(root, downloads, storage, null)) back(b, dir)
+            check(ui.tabs.map { it.key } == listOf(a, b) && ui.tabs.all { it.id == Tab.PICKER })
+            back(null, null)
+            rule.onNodeWithTag("folder-tab-0").performScrollTo().performClick()
+            at(a, null)
+            chooseRoot(a)
+            back(a, null)
+            rule.onNode(hasContentDescription("关闭选择位置") and hasAnyAncestor(hasTestTag("folder-tab-0"))).performClick()
+            rule.waitUntil(10_000) { ui.tabs.singleOrNull()?.key == b && ui.active == b }
+        }
+    }
+
+    @Test fun appendAlwaysRevealsTheLastTabAndKeepsHomePinned() {
+        launch().use { scenario ->
+            val ui = controller(scenario)
+            pick(left)
+            pick(right)
+            val pinned = rule.onNodeWithTag("workspace-tab")
+            val plus = rule.onNodeWithContentDescription("新建标签页")
+            val start = pinned.fetchSemanticsNode().boundsInRoot.left
+            val end = plus.fetchSemanticsNode().boundsInRoot.left
+            repeat(6) { step ->
+                when (step) {
+                    0 -> rule.onNodeWithTag("folder-tab-0").performClick()
+                    2 -> pinned.performClick()
+                    4 -> {
+                        rule.onNodeWithTag("folder-tab-1").performScrollTo().performClick()
+                        scenario.onActivity { ui.theme = 2 }
+                    }
+                }
+                val before = ui.tabs
+                plus.performClick()
+                rule.waitForIdle()
+                check(ui.tabs.dropLast(1) == before && ui.tabs.last().id == Tab.PICKER)
+                check(ui.active == ui.tabs.last().key)
+                val last = rule.onNodeWithTag("folder-tab-${before.size}").assertIsDisplayed()
+                val visible = last.fetchSemanticsNode().boundsInRoot
+                check(visible.right <= end + 1f && visible.width >= last.fetchSemanticsNode().size.width - 1f)
+                check(pinned.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.left == start)
+                check(plus.fetchSemanticsNode().boundsInRoot.left == end)
+                // 26.16 shows all three ordinary tabs before the strip needs to scroll.
+                val config = app.resources.configuration
+                if (step == 0 && config.screenWidthDp >= 360 && config.fontScale <= 1f) {
+                    repeat(3) { index ->
+                        val tab = rule.onNodeWithTag("folder-tab-$index").fetchSemanticsNode()
+                        check(tab.boundsInRoot.width >= tab.size.width - 1f)
+                    }
+                }
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                rule.onNode(hasText("选择位置") and hasAnyAncestor(hasTestTag("folder-tab-${before.size}")),
+                    useUnmergedTree = true).performSemanticsAction(
+                    androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult
+                ) { it(layouts) }
+                check(!layouts.single().isLineEllipsized(0))
+                capture("append-$step")
+            }
+            // Existing creation paths still use the slot beside their source, including temporary targets.
+            rule.onNodeWithTag("folder-tab-0").performScrollTo().performClick()
+            val before = ui.tabs
+            scenario.onActivity { ui.beginTarget(TaskKind.MOVE) }
+            check(ui.tabs[0] == before[0] && ui.tabs[1].key == ui.active && ui.tabs.drop(2) == before.drop(1))
+            rule.onNodeWithContentDescription("取消选择位置").performClick()
+            check(ui.tabs == before && ui.active == before[0].key)
+            scenario.onActivity { ui.addTab(before[0].file, true) }
+            check(ui.tabs[1].id == left.id && ui.tabs[1].key == ui.active && ui.tabs.drop(2) == before.drop(1))
+        }
+    }
+
+    /** T-17/T-55: sample the rendered tab coordinates during one continuous
+     * pointer stream. The model alone cannot prove that a neighbor moved. */
+    @Test fun tabsFollowThePointerAndYieldBeforeUpInBothDirections() {
+        val docs = File(root, "工作资料").apply { check(mkdir()) }
+        val photos = File(root, "图片").apply { check(mkdir()) }
+        check(prefs.edit().putString("tabs", "${photos.id}\n${docs.id}").commit())
+        launch().use { scenario ->
+            val ui = controller(scenario)
+            rule.onNodeWithTag("folder-tab-1").performScrollTo().performClick()
+            rule.waitUntil(10_000) { ui.parent == docs.id && !ui.loading }
+            val active = ui.active
+            val report = StringBuilder("theme,stage,clockMs,docsX,photosX,workspaceX,tabWidth\n")
+            fun tab(name: String) = rule.onNode(hasText(name) and
+                (hasTestTag("folder-tab-0") or hasTestTag("folder-tab-1")))
+            // At large font scales the leading tab can be partly outside the
+            // viewport. Clipped bounds would undercount its actual movement.
+            fun x(name: String) = tab(name).fetchSemanticsNode().positionInRoot.x
+            val home = rule.onNodeWithTag("workspace-tab")
+            val pinned = home.fetchSemanticsNode().boundsInRoot.left
+            val width = tab(docs.name).fetchSemanticsNode().size.width.toFloat()
+            val clock = rule.mainClock
+            val window = rule.onRoot()
+            val saved = File(app.cacheDir, "qa-tabs-motion.csv")
+            for (mode in 1..2) {
+                scenario.onActivity { ui.theme = mode }
+                rule.waitForIdle()
+                val direction = if (mode == 1) -1 else 1
+                val start = tab(docs.name).fetchSemanticsNode()
+                val startX = start.positionInRoot.x
+                val other = x(photos.name)
+                val downAt = Offset(startX + width * .33f, start.boundsInRoot.center.y)
+                val order = ui.tabs
+                fun sample(stage: String): Pair<Float, Float> {
+                    val a = x(docs.name)
+                    val b = x(photos.name)
+                    val fixed = home.fetchSemanticsNode().boundsInRoot.left
+                    check(fixed == pinned && ui.active == active)
+                    report.appendLine("$mode,$stage,${clock.currentTime},$a,$b,$fixed,$width")
+                    saved.writeText(report.toString())
+                    capture("move-$mode-$stage")
+                    return Pair((a - startX) * direction / width, (other - b) * direction / width)
+                }
+                fun move(distance: Float) {
+                    window.performTouchInput { moveTo(downAt + Offset(direction * distance * width, 0f)) }
+                    clock.advanceTimeBy(32)
+                }
+                clock.autoAdvance = false
+                try {
+                    sample("start")
+                    window.performTouchInput { down(downAt) }
+                    clock.advanceTimeBy(750)
+                    move(.25f)
+                    val early = sample("follow")
+                    check(early.first in .21f..0.29f && kotlin.math.abs(early.second) < .02f) { report }
+                    move(.69f)
+                    clock.advanceTimeBy(64)
+                    val partial = sample("yield")
+                    check(partial.first in .65f..0.73f && partial.second in .03f..0.97f) { report }
+                    clock.advanceTimeBy(240)
+                    val before = sample("held")
+                    check(before.second > .98f && ui.tabs == order) { report }
+                    window.performTouchInput { up() }
+                    clock.advanceTimeBy(64)
+                    val landing = sample("settling")
+                    check(landing.first > before.first && landing.first < .999f) { report }
+                    clock.advanceTimeBy(240)
+                    val after = sample("end")
+                    check(after.first > .99f && after.second > .99f && ui.tabs == order.reversed()) { report }
+                } finally {
+                    clock.autoAdvance = true
+                }
+            }
+        }
+    }
+
+    @Test fun reverseCancelAndDragAcrossMoreThanOneTab() {
+        val paths = listOf(left.id, right.id, root.id, Tab.RECENT, left.id)
+        check(prefs.edit().putString("tabs", paths.joinToString("\n")).commit())
+        launch().use { scenario ->
+            val ui = controller(scenario)
+            val before = ui.tabs
+            val first = rule.onNodeWithTag("folder-tab-0")
+            val second = rule.onNodeWithTag("folder-tab-1")
+            val window = rule.onRoot()
+            val start = first.fetchSemanticsNode().boundsInRoot
+            val width = start.width
+            val origin = Offset(start.left + width * .3f, start.center.y)
+            val clock = rule.mainClock
+            fun begin() {
+                window.performTouchInput { down(origin) }
+                clock.advanceTimeBy(750)
+            }
+            fun dragTo(x: Float) {
+                window.performTouchInput { moveTo(Offset(x, origin.y)) }
+                clock.advanceTimeBy(320)
+            }
+            fun secondSlot() = (second.fetchSemanticsNode().boundsInRoot.left - start.left) / width
+            clock.autoAdvance = false
+            try {
+                begin()
+                dragTo(origin.x + width * .83f)
+                check(secondSlot() < .02f)
+                dragTo(origin.x + width * .15f)
+                check(secondSlot() > .98f)
+                dragTo(origin.x + width * .73f)
+                window.performTouchInput { cancel() }
+                clock.advanceTimeBy(320)
+                check(secondSlot() > .98f && ui.tabs == before && ui.workspaceHome)
+                begin()
+                // Hold over the trailing edge until the last slot scrolls into view.
+                val end = rule.onNodeWithContentDescription("新建标签页").fetchSemanticsNode().boundsInRoot.left
+                dragTo(end - 2f)
+                clock.advanceTimeBy(1800)
+                check(first.fetchSemanticsNode().boundsInRoot.right >= end - 2f && ui.tabs == before)
+                window.performTouchInput { up() }
+                clock.advanceTimeBy(320)
+                check(ui.tabs == before.drop(1) + before.first() && ui.workspaceHome)
+                check(prefs.getString("tabs", null) == ui.tabs.joinToString("\n") { it.id })
+            } finally {
+                clock.autoAdvance = true
+            }
+        }
     }
 
     @Test fun singleRecentCanMoveAndCloseWithOrdinaryTabs() {
@@ -291,7 +554,12 @@ class NavDeviceTest : IsolatedDeviceTest() {
                 rule.onNodeWithText("复制").performScrollTo().performClick()
                 rule.waitUntil(10_000) { ui.copied.singleOrNull()?.id==file.id }
                 menu()
-                rule.onNodeWithText("取消复制").performClick()
+                popup("取消复制").assertDoesNotExist()
+                popup("粘贴").assertDoesNotExist()
+                listOf("后台任务", "刷新", "设置").forEach { popup(it).assertIsDisplayed() }
+                androidx.test.espresso.Espresso.pressBack()
+                rule.waitForIdle()
+                check(ui.copied.single().id == file.id)
             }
             check(ui.tabs==tabs && ui.active==active && ui.screen==Screen.HOME)
         }
@@ -350,7 +618,7 @@ class NavDeviceTest : IsolatedDeviceTest() {
             rule.waitUntil(30_000) { ui.page.byId[member.id]?.size == member.size + 1 }
             rule.onNodeWithText(member.name).assertIsDisplayed()
             check(ui.pageKey==key && ui.expanded.toMap()==before && ui.positions[key]?.firstVisibleItemIndex==position)
-            rule.onNodeWithTag("workspace-tab").performScrollTo().performClick()
+            rule.onNodeWithTag("workspace-tab").assertIsDisplayed().performClick()
             rule.onNodeWithTag("recent-tab").performScrollTo().performClick()
             rule.onNodeWithText(member.name).assertIsDisplayed().performTouchInput { longClick() }
             check(ui.positions[ui.pageKey]?.firstVisibleItemIndex == position)

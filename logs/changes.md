@@ -42,3 +42,10 @@
 - 用主卷 MediaStore 增量事件替换下载目录扫描。核实来源、发布状态、文件版本和应用写入，避免普通编辑和不确定事件误报。保留独立的最近文件发现。变更包括 BootReceiver、DeliveryCatalog、Discovery、DownloadEvents、IndexObservers、MonitorMedia、MonitorService、TaskService、Browser、FileManagerApp、MonitorSettings、Settings、UiController。
 - 测试涉及 DownloadEventsTest、NavTabsTest、MonitorControlledDeviceTest、MonitorSettingsDeviceTest。REL-01、P-03、P-05、DL-01–08、PERM-01–03、T-09、T-20–22、T-43、T-65–70。仓库检查、构建和 35 项 JVM 测试通过，Lint 0 错误、96 警告和 1 提示。默认产物未签名，单独签名后 v3、与 RC6 同证书、16 KiB 对齐、身份和权限检查通过。APK SHA-256 为 b5a0e9e076f382fe7f9478ac4ca44a9faafa61cd1e26aa0db7de9cc4da881421。
 - 专用模拟器隔离包由 8 升至 9，保留工作区样本、模式、筛选、历史和暂存引用，冷启动复查、8 项导航与监测测试及 4 项离线测试通过。覆盖安装可能清除旧通知，真机升级、数据保留和各来源下载时效尚未完成验证。
+
+## CHG-20261227-02 · 2026-12-27 · FileDock 1.0.0-rc8 预发布
+
+- 基线 1e7275a042236f40fdb254b0d6db9d15abac3a19。更新 app/build.gradle、README.md、docs/testing/README.md 和 logs/changes.md。版本码 10，最低 API 31，目标 API 36。
+- Browser、BrowserMenu、FileManagerApp、NavTabs、Settings、TabStrip、UiController 实现选址侧栏、独立返回、末尾追加和拖动时实时让位。粘贴仅从目录菜单执行，支持跨标签重复粘贴，移除取消复制命令。增加和更新 NavTabsTest、NavDeviceTest、WorkspaceUiDeviceTest、PresentationDeviceTest 以及 scripts/test/Test-TabInteractions.ps1。
+- REL-01、P-03、P-05、TAB-01–04、NAV-02、NAV-04、COPY-01，T-09、T-17、T-18、T-43、T-45、T-49、T-53、T-55、T-58、T-61。Release 构建和 36 项 JVM 测试通过，Lint 0 错误、96 警告、1 提示。优化包另行签名后通过 v3、RC7 同证书、16 KiB 对齐、身份及权限核对，未声明联网权限。APK SHA-256 为 6619f73b5d39209b0242ce1cd5797036455f16e2fdb07b2a708b3c4f1cd21323。
+- 模拟器隔离包从 RC7 覆盖到 RC8，两次冷启动后工作区样本、标签顺序、显示偏好、搜索历史和两项暂存引用保留。首次回归受系统界面弹窗和空工作区前提影响。全新只读实例重新覆盖安装后，24 项导航、粘贴、工作区和引导回归及 4 项离线测试通过。升级可能清除旧通知，模拟器曾记录慢帧，真机升级及实际流畅度尚待验证。

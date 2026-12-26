@@ -84,6 +84,7 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
 
     fun copy(items:List<FileEntry>) {
         if(items.isEmpty()) return
+        // A later copy must win even if the previous ancestry check is still running.
         activeClipboardJob?.cancel()
         val snapshot=items.toList()
         val source=pageKey
@@ -97,12 +98,6 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
             if(source==pageKey)leaveSelection()
             notice="已复制 ${items.size} 项"
         }
-    }
-
-    fun cancelCopy() {
-        activeClipboardJob?.cancel()
-        copied=emptyList()
-        notice="已取消复制"
     }
 
     val canPaste get() = copied.isNotEmpty() && screen==Screen.FOLDERS &&
@@ -371,8 +366,12 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     }
     fun landing() {
         val t = Tab.picker()
-        if (target != null) generated = t.key
-        insert(t)
+        // Only ＋ appends. Temporary move/extract destinations still open beside their source.
+        if (target == null) tabs = tabs + t
+        else {
+            generated = t.key
+            insert(t)
+        }
         tab(t)
     }
     private fun insert(t: Tab) {
@@ -390,6 +389,8 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         val same = tabs.firstOrNull { it.id == file.id }
         val landing = tabs.firstOrNull { it.key == active && it.kind == TabKind.PICKER }
         when {
+            // A choice belongs to this ＋ tab even when another tab is at the same root.
+            landing != null && target == null && !newFolderTab && file.isDirectory -> visit(landing, file)
             same != null && !(newFolderTab && file.isDirectory) -> tab(same)
             !newFolderTab && landing != null && file.isDirectory -> replace(landing, file)
             else -> Tab(file).also { insert(it); tab(it) }
@@ -422,8 +423,18 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
     private fun replace(t:Tab,file:FileEntry) {
         val updated=t.copy(file=file)
         tabs=tabs.map{if(it.key==t.key)updated else it}
-        restore(Route(Screen.FOLDERS,file.id,null,t.key,category));saveTabs()
+        // The in-memory picker marker must never reach the storage provider as a path.
+        val directory = updated.id.takeUnless { updated.kind == TabKind.PICKER }
+        restore(Route(Screen.FOLDERS,directory,null,t.key,category))
+        saveTabs()
     }
+    private fun visit(tab: Tab, file: FileEntry) {
+        if (tab.id == file.id) return
+        navigatingBack = crumbs.any { it.id == file.id }
+        paths.getOrPut(tab.key) { mutableListOf() }.add(tab.file)
+        replace(tab, file)
+    }
+
     fun folder(file:FileEntry) {
         if(!file.isDirectory)return
         if(inWorkspace && active==null && app.repo.isWorkspace(file.id)){
@@ -437,10 +448,7 @@ internal class UiController(val app: FmApplication, private val scope: Coroutine
         }
         val t=tabs.firstOrNull{it.key==active}
         if(screen==Screen.FOLDERS && t!=null){
-            if(t.id==file.id)return
-            navigatingBack=crumbs.any{it.id==file.id}
-            paths.getOrPut(t.key){mutableListOf()}.add(t.file)
-            replace(t,file)
+            visit(t, file)
         } else {
             if(screen==Screen.SEARCH)openLocation(file) else addTab(file)
         }

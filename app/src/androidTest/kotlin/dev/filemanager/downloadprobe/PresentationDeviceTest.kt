@@ -196,6 +196,8 @@ class PresentationDeviceTest : IsolatedDeviceTest() {
                 rule.onNodeWithText("下一步").performClick()
                 // Wait for pager layout after a display override as well as animation idle.
                 rule.waitUntil(10_000) { rule.onNodeWithText("两个目录，来回切换").isDisplayed() }
+                rule.onNodeWithText("复制后切到目标文件夹，在右上角菜单中粘贴。移动时先选位置，再确认。").assertIsDisplayed()
+                screenshot("menupaste")
                 rule.onNodeWithText("跳过").performClick()
                 val granted = Environment.isExternalStorageManager() ||
                     app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled() ||

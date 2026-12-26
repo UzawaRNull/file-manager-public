@@ -86,7 +86,7 @@ internal fun setupAction(storage:Boolean, notifications:Boolean, tree:Boolean) =
     val pager=rememberPagerState {5}
     val artwork=listOf(R.drawable.intro_0,R.drawable.intro_1,R.drawable.intro_2,R.drawable.intro_3,R.drawable.intro_4)
     val titles=listOf("最近文件，按来源找","两个目录，来回切换","下载完成，一点就到","选择适合你的监测方式","暂存一次，随处取用")
-    val texts=listOf("刚下载的文档、照片和录音都在这里。按时间和来源分组，展开就能看全。","打开多个标签页，在不同文件夹间复制和移动，保留原来的位置。","FileDock 通过系统媒体索引识别下载。下载完成后静默提醒，点通知可定位文件，也能暂存或分享。","实时监测会显示静默状态通知，可在系统设置里隐藏。轻量监测没有常驻通知，提醒可能延迟或遗漏。","从悬浮入口、通知或系统文件选择器访问暂存区。暂存只保存引用。")
+    val texts=listOf("刚下载的文档、照片和录音都在这里。按时间和来源分组，展开就能看全。","复制后切到目标文件夹，在右上角菜单中粘贴。移动时先选位置，再确认。","FileDock 通过系统媒体索引识别下载。下载完成后静默提醒，点通知可定位文件，也能暂存或分享。","实时监测会显示静默状态通知，可在系统设置里隐藏。轻量监测没有常驻通知，提醒可能延迟或遗漏。","从悬浮入口、通知或系统文件选择器访问暂存区。暂存只保存引用。")
     Column(Modifier.fillMaxSize().padding(horizontal=if(grants)0.dp else 24.dp,vertical=12.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(!grants){
             val lastPage=pager.currentPage==pager.pageCount-1

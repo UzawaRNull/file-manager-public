@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -53,84 +52,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.pager.*
 import kotlinx.coroutines.launch
-
-@Composable internal fun Tabs(ui:UiController) {
-    val scroll=rememberScrollState()
-    // Retain a closing tab only while its width collapses. Resolve every
-    // action by the current key, never by the index of a retiring element.
-    val initial=remember { ui.tabs.map { it.key }.toSet() }
-    var displayed by remember { mutableStateOf(ui.tabs) }
-    LaunchedEffect(ui.tabs) {
-        val open=ui.tabs
-        val next=open.toMutableList()
-        displayed.forEachIndexed { i,old ->
-            if (open.none { it.key == old.key }) next.add(i.coerceAtMost(next.size),old)
-        }
-        displayed=next
-    }
-    val active=ui.tabs.indexOfFirst{it.key==ui.active}
-    // Reserve four full-width characters and the close target at larger system font scales.
-    val tabWidth=with(LocalDensity.current){maxOf(126.dp, 14.sp.toDp()*4 + 60.dp)}
-    val width=with(LocalDensity.current){tabWidth.roundToPx()}
-    val offset by animateDpAsState(if(active<0) 11.dp else 86.dp+tabWidth*active,Motion.time(),label="标签指示器")
-    val barWidth by animateDpAsState(if(active<0) 64.dp else tabWidth,Motion.time(),label="标签宽度")
-    LaunchedEffect(active,scroll.maxValue){scroll.animateScrollTo(if(active<0)0 else (active*width).coerceAtMost(scroll.maxValue))}
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).horizontalScroll(scroll)) {
-        Row {
-            TextButton(enabled=ui.target==null || ui.canUseWorkspaceTarget(),
-                onClick={ui.workspace(root=ui.inWorkspace)},contentPadding=PaddingValues(0.dp),modifier=Modifier.testTag("workspace-tab").width(86.dp).height(48.dp)){
-                Text("工作区",maxLines=1,fontSize=14.sp,fontWeight=FontWeight.Medium,color=if(ui.inWorkspace && active<0)Palette.Blue else Palette.Muted)
-            }
-            displayed.forEach { tab->key(tab.key){
-                val i=ui.tabs.indexOfFirst { it.key==tab.key }
-                val visible=remember { MutableTransitionState(tab.key in initial) }
-                visible.targetState=i>=0
-                var delta by remember { mutableFloatStateOf(0f) }
-                var dragging by remember { mutableStateOf(false) }
-                val shift by animateFloatAsState(delta,if(dragging)snap() else Motion.time(),label="拖动标签")
-                if(i<0 && !visible.currentState && visible.isIdle) LaunchedEffect(tab.key) {
-                    displayed=displayed.filterNot { it.key==tab.key }
-                }
-                AnimatedVisibility(visible,Modifier.zIndex(if(dragging)1f else 0f).graphicsLayer{translationX=shift},
-                    enter=expandHorizontally(Motion.time(Motion.Medium),Alignment.Start)+fadeIn(Motion.time()),
-                    exit=shrinkHorizontally(Motion.time(),Alignment.Start)+fadeOut(Motion.time(Motion.Fast))) {
-                Box(Modifier.background(if(dragging)Palette.High else Palette.Canvas)) {
-                    Row(Modifier.width(tabWidth).height(48.dp).testTag(if(tab.kind==TabKind.RECENT && i>=0)"recent-tab" else "folder-tab-$i").clickable(enabled=i>=0){ui.tab(tab)}
-                        .pointerInput(tab,i,ui.target,width){
-                            if (i<0 || ui.target!=null)return@pointerInput
-                            detectDragGesturesAfterLongPress(onDragStart={delta=0f;dragging=true},
-                                onDragCancel={dragging=false;delta=0f},onDragEnd={
-                                dragging=false
-                                ui.reorderTab(tab.key,kotlin.math.round(delta/width).toInt())
-                                delta=0f
-                            }){change,amount->change.consume();delta+=amount.x}
-                        },verticalAlignment=Alignment.CenterVertically){
-                        Text(tab.name,Modifier.weight(1f).padding(start=6.dp),fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis,color=if(i==active)Palette.Blue else Palette.Muted)
-                        if(ui.target==null && i>=0) {
-                            // Cancel a pending close when a long press becomes a drag.
-                            IconButton(enabled=!dragging,onClick={
-                                ui.tabs.indexOfFirst{it.key==tab.key}.takeIf{it>=0}?.let(ui::close)
-                            },modifier=Modifier.size(48.dp)){
-                                Symbol(Glyph.Close,label="关闭${tab.name}",size=18,color=Palette.Muted)
-                            }
-                        }
-                    }
-                }
-            }}}
-        }
-        Spacer(Modifier.align(Alignment.BottomStart).offset { androidx.compose.ui.unit.IntOffset(offset.roundToPx(),0) }.width(barWidth).height(3.dp).background(Palette.Blue,RoundedCornerShape(2.dp)))
-        }
-        if(ui.target==null)GlyphButton(Glyph.Add,"新建标签页"){ui.landing()}
-    }
-    HorizontalDivider(color=Palette.Line)
-}
 
 @Composable private fun Favorites(ui:UiController,close:()->Unit) {
     Text("收藏夹", Modifier.padding(horizontal=16.dp,vertical=8.dp),
@@ -278,7 +203,7 @@ internal fun shortPath(id:String?)=id.orEmpty().let { if ('%' in it) Uri.decode(
         if(ui.showsTabs)Tabs(ui)
         if(folder && ui.parent!=null && ui.parent!=ui.app.repo.workspaceId)Breadcrumb(ui.crumbs){id->ui.crumbs.firstOrNull{it.id==id}?.let(ui::folder) ?: ui.go(Screen.FOLDERS,null)}
         if(folder && ui.parent==null){
-            LazyColumn(Modifier.fillMaxSize()){
+            LazyColumn(Modifier.fillMaxSize(), state=state){
                 item { LocationChoices(ui, tree) { ui.addTab(it) } }
             }
             return@Column

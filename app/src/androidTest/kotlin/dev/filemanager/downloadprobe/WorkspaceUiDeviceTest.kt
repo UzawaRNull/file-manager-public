@@ -107,6 +107,19 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
         rule.onNodeWithText(label).performClick()
     }
 
+    private fun assertNoPasteShortcut() {
+        tag("paste-action").assertDoesNotExist()
+        rule.onNodeWithText("粘贴").assertDoesNotExist()
+        rule.onNodeWithText("粘贴 (", substring = true).assertDoesNotExist()
+    }
+
+    private fun pasteFromMenu() {
+        assertNoPasteShortcut()
+        rule.onNodeWithContentDescription("页面菜单").performClick()
+        rule.onNodeWithText("取消复制").assertDoesNotExist()
+        rule.onNode(hasText("粘贴") and hasAnyAncestor(isPopup())).assertIsEnabled().performClick()
+    }
+
     private fun menu(label: String) {
         rule.onNodeWithContentDescription("页面菜单").performClick()
         rule.onNodeWithText(label).performScrollTo().performClick()
@@ -192,7 +205,7 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
                 vm.ui.screen == Screen.HOME && !vm.ui.loading && vm.ui.files.any { it.id == publicDoc.uri }
             }
             check(vm.ui.files.none { it.id == privateDoc.uri || it.id == dotFile.uri })
-            tag("workspace-tab").performScrollTo().performClick()
+            tag("workspace-tab").assertIsDisplayed().performClick()
             waitFor(dotFolder.name)
         }
         launch().use { scenario ->
@@ -203,7 +216,7 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             waitFor(dotFile.name)
             menu("显示隐藏文件")
             rule.waitUntil(20_000) { !vm.ui.loading && vm.ui.files.none { it.id == dotFile.uri } }
-            tag("workspace-tab").performScrollTo().performClick()
+            tag("workspace-tab").assertIsDisplayed().performClick()
             waitFor(folder.name)
             rule.onNodeWithText(dotFolder.name).assertDoesNotExist()
         }
@@ -267,7 +280,7 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             check(existing.readText() == "original" && copy.readText() == mark)
             copy.writeText("independent")
             check(source.readText() == mark && vm.ui.copied.isEmpty())
-            tag("workspace-tab").performScrollTo().performClick()
+            tag("workspace-tab").assertIsDisplayed().performClick()
             click(folder.name)
             click(deep.name)
             waitFor(copy.name)
@@ -430,7 +443,7 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
         }
     }
 
-    @Test fun directorySelectAllCopiesTwiceAcrossTabsAndCancelStopsPasting() {
+    @Test fun directorySelectAllCopiesTwiceAndKeepsClipboardAfterClosingMenus() {
         val folder = privateFolder()
         val files = listOf("left", "right").map { name ->
             File(folder, "$name.txt").apply { writeText("$mark:$name") }
@@ -451,27 +464,34 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             click(files.first().name)
             tag("select-all").assertIsOn()
             rule.onNodeWithText("复制", useUnmergedTree = true).performClick()
-            rule.waitUntil(20_000) { tag("paste-action").isDisplayed() }
+            rule.waitUntil(20_000) { vm.ui.copied.size == files.size && !vm.ui.selecting }
             check(vm.ui.parent == folder.uri && vm.ui.target == null && !vm.ui.selecting)
-            tag("paste-action").assertTextEquals("粘贴 (2)")
+            assertNoPasteShortcut()
+            tag("workspace-import").assertIsDisplayed()
             capture("paste")
             // Simulate a directory capability reported by a read-only provider.
             val crumbs = vm.ui.crumbs
             scenario.onActivity { vm.ui.crumbs = crumbs.dropLast(1) + crumbs.last().copy(canWrite = false) }
-            tag("paste-action").assertIsNotEnabled()
+            assertNoPasteShortcut()
             rule.onNodeWithContentDescription("页面菜单").performClick()
             rule.onNodeWithText("粘贴").performScrollTo().assertIsNotEnabled()
+            rule.onNodeWithText("取消复制").assertDoesNotExist()
+            rule.onNodeWithText("粘贴").performTouchInput { click() }
+            rule.onNodeWithText("粘贴").assertIsNotEnabled()
+            check(vm.ui.watchedTask == null && folder.listFiles()?.size == 2)
             captureWindow("paste-disabled")
             androidx.test.espresso.Espresso.pressBack()
             scenario.onActivity { vm.ui.crumbs = crumbs }
             for (dest in listOf(first, second)) {
                 openTab(dest, vm)
-                if (dest == first) menu("粘贴") else tag("paste-action").assertIsEnabled().performClick()
+                check(dest.list()?.isEmpty() == true)
+                pasteFromMenu()
                 awaitFiles(dest, files, vm)
-                tag("paste-action").assertIsEnabled()
+                assertNoPasteShortcut()
+                check(vm.ui.copied.size == files.size)
             }
             // Repeating in the same target must still use FILE-03, never silently replace.
-            tag("paste-action").performClick()
+            pasteFromMenu()
             click("对剩余同类冲突执行相同操作")
             click("保留两者")
             rule.waitUntil(30_000) {
@@ -483,11 +503,18 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
                 check(source.readText() == "$mark:" + source.nameWithoutExtension)
             }
             openRecent()
-            tag("paste-action").assertIsNotEnabled()
-            menu("取消复制")
-            tag("paste-action").assertDoesNotExist()
+            assertNoPasteShortcut()
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("取消复制").assertDoesNotExist()
+            rule.onNodeWithText("粘贴").assertDoesNotExist()
+            androidx.test.espresso.Espresso.pressBack()
+            assertNoPasteShortcut()
             openTab(first, vm)
-            tag("paste-action").assertDoesNotExist()
+            assertNoPasteShortcut()
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("取消复制").assertDoesNotExist()
+            rule.onNodeWithText("粘贴").assertIsEnabled()
+            check(vm.ui.copied.size == files.size)
         }
     }
 
@@ -510,22 +537,57 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
                 rule.onNodeWithContentDescription("${source.name}的操作").performClick()
                 rule.onNodeWithText("复制").performScrollTo().performClick()
                 rule.waitUntil(20_000) { vm.ui.copied.singleOrNull()?.id == source.uri }
-                tag("paste-action").assertIsDisplayed()
+                assertNoPasteShortcut()
             }
             // 07.26–27. The clipboard is independent of its source tab.
             rule.onNodeWithContentDescription("关闭${second.name}").performScrollTo().performClick()
             rule.waitUntil(20_000) { vm.ui.tabs.none { it.id == second.uri } }
             check(vm.ui.copied.single().id == fresh.uri)
-            tag("workspace-tab").performScrollTo().performClick()
+            tag("workspace-tab").assertIsDisplayed().performClick()
             rule.waitUntil(20_000) { vm.ui.parent == workspace.uri && !vm.ui.loading }
-            tag("paste-action").performClick()
+            pasteFromMenu()
             waitFor("继续粘贴")
             click("取消")
             check(!copied.exists() && !unexpected.exists() && !prefs.getBoolean("workspace_notice_seen", false))
-            tag("paste-action").performClick()
+            pasteFromMenu()
             click("继续粘贴")
             awaitFiles(workspace, listOf(fresh), vm)
             check(!unexpected.exists() && old.readText() == "first" && fresh.readText() == "second")
+        }
+    }
+
+    @Test fun sixCopiesWaitForTheWorkspaceMenuInDarkTheme() {
+        val folder = privateFolder()
+        val files = (1..6).map { File(first, "资料-$mark-$it.txt").apply { writeText(name) } }
+        launch().use { scenario ->
+            val vm = model(scenario)
+            scenario.onActivity { vm.ui.theme = 2 }
+            click(folder.name)
+            waitFor("空文件夹")
+            openTab(first, vm)
+            menu("多选")
+            tag("select-all").performClick()
+            rule.onNodeWithText("复制", useUnmergedTree = true).performClick()
+            rule.waitUntil(20_000) { vm.ui.copied.size == 6 }
+            tag("workspace-tab").performClick()
+            rule.waitUntil(20_000) { vm.ui.parent == folder.uri && !vm.ui.loading }
+            assertNoPasteShortcut()
+            tag("workspace-import").assertIsDisplayed()
+            capture("six-pending")
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("粘贴").assertIsEnabled()
+            rule.onNodeWithText("取消复制").assertDoesNotExist()
+            captureWindow("six-menu")
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitForIdle()
+            check(folder.list()?.isEmpty() == true && vm.ui.importPrompt == null)
+            pasteFromMenu()
+            click("继续粘贴")
+            awaitFiles(folder, files, vm)
+            check(files.all { it.readText() == it.name })
+            tag("workspace-import").assertIsDisplayed()
+            assertNoPasteShortcut()
+            capture("six-result")
         }
     }
 
@@ -592,7 +654,7 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
         }
     }
 
-    @Test fun emptyImportFollowsFirstAndLastEntryAndNeverReplacesPaste() {
+    @Test fun workspaceImportRemainsIndependentOfMenuPaste() {
         check(workspace.list()?.isEmpty() == true)
         val source = File(first,"input-$mark.txt").apply { writeText(mark) }
         launch().use { scenario ->
@@ -616,12 +678,15 @@ class WorkspaceUiDeviceTest : IsolatedDeviceTest() {
             val item = checkNotNull(app.repo.stat(source.uri))
             scenario.onActivity { ui.copy(listOf(item)); ui.refresh() }
             waitFor("工作区为空")
-            tag("paste-action").assertIsEnabled()
+            rule.waitUntil(20_000) { ui.canPaste }
+            assertNoPasteShortcut()
             tag("workspace-import").assertDoesNotExist()
             rule.onNodeWithText("导入文件").assertIsDisplayed()
             scenario.recreate()
             waitFor("工作区为空")
-            tag("paste-action").assertIsDisplayed()
+            assertNoPasteShortcut()
+            rule.onNodeWithContentDescription("页面菜单").performClick()
+            rule.onNodeWithText("粘贴").assertIsEnabled()
         }
     }
 

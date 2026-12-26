@@ -336,7 +336,7 @@ import kotlinx.coroutines.launch
         ModalNavigationDrawer(modifier=Modifier.fillMaxSize().background(Palette.Canvas),drawerContent={Drawer(ui){scope.launch{drawer.close()}}},drawerState=drawer,gesturesEnabled=drawer.isOpen || (normal && !ui.selecting && !busy)){
             Scaffold(containerColor=Palette.Canvas,snackbarHost={SnackbarHost(snackbar)},modifier=Modifier.fillMaxSize().drawWithContent {
                     drawContent()
-                    if(pageMenu && ui.screen==Screen.HOME) drawRect(Color(0xFF101929).copy(alpha=.44f))
+                    if(pageMenu && (ui.screen==Screen.HOME || (ui.screen==Screen.FOLDERS && ui.copied.isNotEmpty()))) drawRect(Color(0xFF101929).copy(alpha=.44f))
                 }.safeDrawingPadding().imePadding(),
                 topBar={
                     if(ui.screen !in listOf(Screen.SETUP,Screen.PREVIEW,Screen.ARCHIVE) && (ui.screen!=Screen.SEARCH || ui.selecting)) {
@@ -348,7 +348,6 @@ import kotlinx.coroutines.launch
                             when{
                                 ui.target!=null->GlyphButton(Glyph.Back,"取消选择位置"){ui.cancelTarget()}
                                 ui.selecting->GlyphButton(Glyph.Close,"取消选择"){ui.leaveSelection()}
-                                picker->GlyphButton(Glyph.Back,"返回"){ui.back()}
                                 normal->GlyphButton("\uE5D2","侧栏"){scope.launch{drawer.open()}}
                                 !busy->GlyphButton(Glyph.Back,"返回"){ui.back()}
                             }
@@ -359,11 +358,7 @@ import kotlinx.coroutines.launch
                             if(ui.selecting){
                                 if(ui.screen !in listOf(Screen.HOME,Screen.CATEGORY))Checkbox(ui.files.isNotEmpty()&&selection.size==ui.files.size,{ui.selected=if(it)ui.files.map{it.id}.toSet() else emptySet()},modifier=Modifier.testTag("select-all"),enabled=!ui.loading)
                             } else if(normal){
-                                if(!picker && ui.copied.isNotEmpty()){
-                                    TextButton({ui.requestImport(paste=true)},enabled=ui.canPaste,modifier=Modifier.testTag("paste-action")){
-                                        Text("粘贴 (${ui.copied.size})",maxLines=1)
-                                    }
-                                } else if(ui.inWorkspace && (!ui.workspaceHome || ui.files.isNotEmpty())){
+                                if(ui.inWorkspace && (!ui.workspaceHome || ui.files.isNotEmpty())){
                                     TextButton({ui.requestImport()},Modifier.testTag("workspace-import")){Text("导入")}
                                 }
                                 if(!picker)GlyphButton(Glyph.Search,"搜索文件"){ui.go(Screen.SEARCH)}

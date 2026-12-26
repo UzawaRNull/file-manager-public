@@ -42,12 +42,16 @@ $env:JAVA_HOME = Split-Path (Split-Path (Get-Command java.exe).Source)
 ```powershell
 ./scripts/test/Test-Visual.ps1 -Serial emulator-5580
 ./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -Widths 360 -Fonts 1 -NoMotion
-./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -RunName rc7
+./scripts/test/Test-Visual.ps1 -Serial emulator-5580 -RunName rc8
 ```
 
 指定新的 `-RunName` 可在 build/visual 下另建目录保存截图，保留以往的结果。
 
 脚本运行 PresentationDeviceTest，覆盖实际目录、暂存引用、引导与权限、只读压缩包、标签、配置重建、选择和主题。测试文件位于本轮独立目录。默认宽度 360、393、412 dp，窗口高 800 dp，密度 320 dpi，字号 100% 和 130%。输出在 build/visual 下按宽度、字号和关闭动画开关分组，包含 visual.txt、应用窗口截图和 samples.json。只将本轮测试通过的截图用于比较。采样检查明暗背景、选择色块高度与禁用动画的终态，不能证明所有像素一致。
+
+### 标签与粘贴回归
+
+Device 完成后，在同一专用只读模拟器上执行 `./scripts/test/Test-TabInteractions.ps1 -Serial emulator-5580`，不与其他设备任务并行。默认检查 360、393、412 dp，字号 100% 与 130%，结束时恢复显示设置。各组结果见 `logs/build/checks/tabs-<运行编号>/<宽度>-<字号>/tests.txt`。检查 qa-tabs-motion.csv 中邻项在按住时的位移和抬手后的归位，配合明暗主题截图核对。测试帧时钟不代表真实帧率。360 dp 正常字号另验菜单粘贴、重复复制与引导。
 
 ### 受控滚动采样
 

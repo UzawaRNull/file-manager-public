@@ -40,6 +40,19 @@ class NavTabsTest {
         assertEquals(listOf(folder, recent, picker), tabs.reorder(folder.key, -2))
     }
 
+    @Test fun previewMovesOnlyCrossedNeighborsAndMatchesTheCommittedOrder() {
+        val tabs = List(7) { Tab(directory("file:///$it")) }
+        for (from in tabs.indices) for (to in tabs.indices) {
+            val final = tabs.reorder(tabs[from].key, to - from)
+            val slots = tabs.indices.map { previewTabSlot(it, from, to) }
+            assertEquals(tabs.indices.toList(), slots.sorted())
+            for (i in tabs.indices) {
+                assertEquals(tabs[i], final[slots[i]])
+                if (i !in minOf(from, to)..maxOf(from, to)) assertEquals(i, slots[i])
+            }
+        }
+    }
+
     @Test fun closeAndDisconnectPreserveFocusOrChooseRightThenLeft() {
         val tabs = Tab.restore(listOf("file:///A", Tab.RECENT, "file:///B", "file:///C"), ::directory)
         val (left, recent, right, farRight) = tabs

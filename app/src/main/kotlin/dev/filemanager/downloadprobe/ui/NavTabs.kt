@@ -69,3 +69,11 @@ internal fun stageBadge(entries: List<DeliveryEntry>): String? {
     val count = entries.count { it.available }
     return if (count == 0) "!" else count.toString()
 }
+
+/** Preview the crossed range without mutating tab identity, focus or saved order. */
+internal fun previewTabSlot(index: Int, from: Int, to: Int): Int = when {
+    index == from -> to
+    index > from && index <= to -> index - 1
+    index < from && index >= to -> index + 1
+    else -> index
+}
